@@ -3505,6 +3505,10 @@
   const aiMoonSprite = new Image();
   aiMoonSprite.addEventListener("load", () => moonSpriteCache.clear(), { once: true });
   aiMoonSprite.src = "assets/cinematic-moon.png";
+  const damagedMoonSpriteCache = new Map();
+  const aiDamagedMoonSprite = new Image();
+  aiDamagedMoonSprite.addEventListener("load", () => damagedMoonSpriteCache.clear(), { once: true });
+  aiDamagedMoonSprite.src = "assets/cinematic-moon-damaged.png";
 
   function cachedMoonSprite(radius) {
     const key = Math.round(radius);
@@ -3639,9 +3643,34 @@
     return cached;
   }
 
+  function cachedDamagedMoonSprite(radius) {
+    const key = Math.round(radius);
+    if (damagedMoonSpriteCache.has(key)) return damagedMoonSpriteCache.get(key);
+    if (!aiDamagedMoonSprite.complete || aiDamagedMoonSprite.naturalWidth <= 0
+      || !aiMoonSprite.complete || aiMoonSprite.naturalWidth <= 0) return null;
+    const extent = key;
+    const sprite = document.createElement("canvas");
+    sprite.width = extent * 2;
+    sprite.height = extent * 2;
+    const moonCtx = sprite.getContext("2d");
+    moonCtx.imageSmoothingEnabled = true;
+    moonCtx.imageSmoothingQuality = "high";
+    moonCtx.drawImage(aiDamagedMoonSprite, 0, 0, sprite.width, sprite.height);
+    // The generated fracture plate is masked by the original Moon alpha. This
+    // keeps its high-detail surface while guaranteeing a clean desktop edge.
+    moonCtx.globalCompositeOperation = "destination-in";
+    moonCtx.drawImage(aiMoonSprite, 0, 0, sprite.width, sprite.height);
+    moonCtx.globalCompositeOperation = "source-over";
+    const cached = { sprite, extent };
+    damagedMoonSpriteCache.set(key, cached);
+    return cached;
+  }
+
   let planeSpriteCache = null;
   const aiPlaneSprite = new Image();
   aiPlaneSprite.src = "assets/cinematic-plane.png";
+  const aiBurningPlaneSprite = new Image();
+  aiBurningPlaneSprite.src = "assets/cinematic-plane-burning.png";
 
   function cachedPlaneSprite() {
     if (aiPlaneSprite.complete && aiPlaneSprite.naturalWidth > 0) {
@@ -3734,6 +3763,17 @@
     return planeSpriteCache;
   }
 
+  function cachedBurningPlaneSprite() {
+    if (aiBurningPlaneSprite.complete && aiBurningPlaneSprite.naturalWidth > 0) {
+      return {
+        sprite: aiBurningPlaneSprite,
+        width: aiBurningPlaneSprite.naturalWidth,
+        height: aiBurningPlaneSprite.naturalHeight
+      };
+    }
+    return null;
+  }
+
   function drawScoreCinematic(blast, progress, fade) {
     const style = blast.style;
     if (style !== "plane" && style !== "moon") return;
@@ -3748,6 +3788,8 @@
       const planeX = pathX(crash);
       const planeY = pathY(crash);
       const size = clamp(field.playWidth * .052, 52, 92);
+      const burningPlane = cachedBurningPlaneSprite();
+      const burnBlend = burningPlane ? smooth(clamp((crash - .16) / .34, 0, 1)) : 0;
 
       if (progress < .16) {
         const strike = clamp(1 - progress / .16, 0, 1);
@@ -3766,7 +3808,7 @@
       for (let index = 8; index >= 1; index--) {
         const history = clamp(crash - index * .055, 0, 1);
         if (history <= 0) continue;
-        const smokeFade = (1 - index / 10) * fade * .42;
+        const smokeFade = (1 - index / 10) * fade * .42 * lerp(1, .48, burnBlend);
         ctx.globalAlpha = smokeFade;
         ctx.fillStyle = index % 3 === 0 ? "#ffb45b" : index % 2 ? "#7f8792" : "#c8d0d7";
         ctx.beginPath();
@@ -3778,17 +3820,24 @@
 
       const planeSprite = cachedPlaneSprite();
       const planeLength = size * 2.18;
-      const planeScale = planeLength / planeSprite.width;
       const planeAngle = -.04 - crash * 1.24 + Math.sin(progress * 24) * .035 * crash;
       ctx.save();
       ctx.translate(planeX, planeY);
       ctx.rotate(planeAngle);
-      ctx.scale(planeScale, planeScale * lerp(1, .7, crash));
-      ctx.globalAlpha = clamp(fade * 1.35, 0, 1);
-      ctx.drawImage(planeSprite.sprite, -planeSprite.width * .5, -planeSprite.height * .5);
+      const drawPlanePlate = (plate, alpha) => {
+        if (!plate || alpha <= 0) return;
+        const scale = planeLength / plate.width;
+        ctx.save();
+        ctx.scale(scale, scale * lerp(1, .7, crash));
+        ctx.globalAlpha = clamp(fade * 1.35, 0, 1) * alpha;
+        ctx.drawImage(plate.sprite, -plate.width * .5, -plate.height * .5);
+        ctx.restore();
+      };
+      drawPlanePlate(planeSprite, 1 - burnBlend);
+      drawPlanePlate(burningPlane, burnBlend);
 
       // A damaged wing separates late in the fall and rotates independently.
-      if (crash > .38) {
+      if (!burningPlane && crash > .38) {
         const broken = smooth((crash - .38) / .62);
         ctx.save();
         ctx.translate(size * (.3 + broken * 1.25), -size * (.18 + broken * .82));
@@ -3804,19 +3853,23 @@
       }
       ctx.restore();
 
-      ctx.save();
-      ctx.translate(planeX, planeY);
-      ctx.rotate(planeAngle);
-      ctx.fillStyle = "#ff9d3d";
-      ctx.shadowColor = "#ff6a2a";
-      ctx.shadowBlur = size * .42;
-      ctx.beginPath();
-      ctx.moveTo(size * .86, -size * .12);
-      ctx.lineTo(size * (1.48 + Math.sin(progress * 42) * .12), 0);
-      ctx.lineTo(size * .86, size * .12);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+      // Keep the old geometric flame only as an image-loading fallback. The
+      // burning plate contains layered flame, hot core, embers and smoke.
+      if (!burningPlane) {
+        ctx.save();
+        ctx.translate(planeX, planeY);
+        ctx.rotate(planeAngle);
+        ctx.fillStyle = "#ff9d3d";
+        ctx.shadowColor = "#ff6a2a";
+        ctx.shadowBlur = size * .42;
+        ctx.beginPath();
+        ctx.moveTo(size * .86, -size * .12);
+        ctx.lineTo(size * (1.48 + Math.sin(progress * 42) * .12), 0);
+        ctx.lineTo(size * .86, size * .12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
       ctx.restore();
 
       if (crash > .77) {
@@ -3852,6 +3905,8 @@
       : endY + displayRadius * .045 * impact;
     const moonFade = clamp(progress / .05, 0, 1) * clamp((1 - progress) / .07, 0, 1);
     const cachedMoon = cachedMoonSprite(192);
+    const damagedMoon = cachedDamagedMoonSprite(192);
+    const damageBlend = damagedMoon ? smooth(clamp(impact / .42, 0, 1)) : 0;
     const spriteScale = displayRadius / 192;
     const moonRotation = progress * .1;
     const impactX = moonX;
@@ -3881,12 +3936,16 @@
       }
     }
 
-    ctx.globalAlpha = moonFade;
     ctx.save();
     ctx.translate(moonX, moonY);
     ctx.rotate(moonRotation);
     ctx.scale(spriteScale, spriteScale);
+    ctx.globalAlpha = moonFade * (1 - damageBlend);
     ctx.drawImage(cachedMoon.sprite, -cachedMoon.extent, -cachedMoon.extent);
+    if (damagedMoon && damageBlend > 0) {
+      ctx.globalAlpha = moonFade * damageBlend;
+      ctx.drawImage(damagedMoon.sprite, -damagedMoon.extent, -damagedMoon.extent);
+    }
     ctx.restore();
 
     if (progress < .62) {
@@ -3911,23 +3970,25 @@
 
       // Surface fractures stay attached to the embedded moon instead of
       // floating as an unrelated full-screen particle layer.
-      ctx.save();
-      ctx.translate(moonX, moonY);
-      ctx.rotate(moonRotation);
-      ctx.beginPath(); ctx.arc(0, 0, displayRadius * .96, 0, Math.PI * 2); ctx.clip();
-      ctx.globalAlpha = moonFade * smooth(impact / .42) * .72;
-      ctx.strokeStyle = "#4d4b45";
-      ctx.lineWidth = Math.max(1, 2.1 * field.unit);
-      ctx.lineCap = "round";
-      [-.52, -.24, .08, .34, .57].forEach((branch, index) => {
-        ctx.beginPath();
-        ctx.moveTo(0, displayRadius * .92);
-        ctx.lineTo(displayRadius * branch * .28, displayRadius * .65);
-        ctx.lineTo(displayRadius * branch * .62, displayRadius * (.42 - index * .035));
-        ctx.lineTo(displayRadius * branch * .48, displayRadius * (.2 - index * .025));
-        ctx.stroke();
-      });
-      ctx.restore();
+      if (!damagedMoon) {
+        ctx.save();
+        ctx.translate(moonX, moonY);
+        ctx.rotate(moonRotation);
+        ctx.beginPath(); ctx.arc(0, 0, displayRadius * .96, 0, Math.PI * 2); ctx.clip();
+        ctx.globalAlpha = moonFade * smooth(impact / .42) * .72;
+        ctx.strokeStyle = "#4d4b45";
+        ctx.lineWidth = Math.max(1, 2.1 * field.unit);
+        ctx.lineCap = "round";
+        [-.52, -.24, .08, .34, .57].forEach((branch, index) => {
+          ctx.beginPath();
+          ctx.moveTo(0, displayRadius * .92);
+          ctx.lineTo(displayRadius * branch * .28, displayRadius * .65);
+          ctx.lineTo(displayRadius * branch * .62, displayRadius * (.42 - index * .035));
+          ctx.lineTo(displayRadius * branch * .48, displayRadius * (.2 - index * .025));
+          ctx.stroke();
+        });
+        ctx.restore();
+      }
 
       ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = moonFade * (.5 + flash * .35);
@@ -3977,10 +4038,21 @@
         ctx.translate(debrisX, debrisY);
         ctx.rotate(index * 1.7 + travel * (5 + index % 4));
         ctx.globalAlpha = moonFade * Math.sin(travel * Math.PI) * .85;
-        ctx.fillStyle = index % 3 ? "#a99f87" : "#5c5850";
+        const fragment = ctx.createLinearGradient(-size, -size, size, size);
+        fragment.addColorStop(0, index % 3 ? "#e0d4b7" : "#a99f87");
+        fragment.addColorStop(.52, index % 3 ? "#978d78" : "#6f685e");
+        fragment.addColorStop(1, "#3c3934");
+        ctx.fillStyle = fragment;
+        ctx.strokeStyle = "rgba(255,220,150,.5)";
+        ctx.lineWidth = Math.max(.6, size * .09);
         ctx.beginPath();
-        ctx.moveTo(size, 0); ctx.lineTo(-size * .7, size * .55); ctx.lineTo(-size * .38, -size * .72); ctx.closePath();
-        ctx.fill();
+        ctx.moveTo(size, -size * .12);
+        ctx.lineTo(size * .28, size * .76);
+        ctx.lineTo(-size * .72, size * .48);
+        ctx.lineTo(-size * .9, -size * .34);
+        ctx.lineTo(-size * .12, -size * .78);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
         ctx.restore();
       }
 
