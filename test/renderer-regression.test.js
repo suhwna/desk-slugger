@@ -17,3 +17,15 @@ test("foul effects calculate their profile before the arcade hit conversion", ()
   assert.match(foulBranch, /trajectoryIndex: foulTrajectory/);
   assert.doesNotMatch(foulBranch, /\n\s*strengthIndex,\s*\n/);
 });
+
+test("prestige and combo auras illuminate the complete bat silhouette", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "renderer.js"), "utf8");
+  const prestigeStart = source.indexOf("if (tier.prestige) {");
+  const comboStart = source.indexOf("if (combo >= 3)", prestigeStart);
+  const bodyStart = source.indexOf("ctx.strokeStyle = rim", comboStart);
+  const prestigeAura = source.slice(prestigeStart, comboStart);
+  const comboAura = source.slice(comboStart, bodyStart);
+  const wholeBatStroke = /moveTo\(bat\.x1, bat\.y1\); ctx\.lineTo\(bat\.x2, bat\.y2\)/;
+  assert.match(prestigeAura, wholeBatStroke);
+  assert.match(comboAura, wholeBatStroke);
+});

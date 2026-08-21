@@ -2933,11 +2933,19 @@
     if (tier.prestige) {
       const auraColor = tier.prestige === "arcane" ? "#c36cff" : tier.prestige === "infernal" ? "#ff4c28" : "#56e7ff";
       ctx.save();
-      ctx.globalAlpha = tier.prestige === "celestial" ? .34 : .25;
       ctx.strokeStyle = auraColor;
       ctx.shadowColor = auraColor;
-      ctx.shadowBlur = (tier.prestige === "celestial" ? 6.5 : 4.5) * field.unit;
-      ctx.lineWidth = bat.width + (tier.prestige === "celestial" ? 3 : 2.4) * field.unit;
+      // Keep a soft aura over the entire bat so the handle does not look
+      // detached from a glowing barrel at the actors' tiny desktop scale.
+      ctx.globalAlpha = tier.prestige === "celestial" ? .25 : .18;
+      ctx.shadowBlur = (tier.prestige === "celestial" ? 7 : 5) * field.unit;
+      ctx.lineWidth = bat.width + (tier.prestige === "celestial" ? 3.4 : 2.8) * field.unit;
+      ctx.beginPath(); ctx.moveTo(bat.x1, bat.y1); ctx.lineTo(bat.x2, bat.y2); ctx.stroke();
+      // A second stronger pass toward the barrel preserves the tier's energy
+      // core while the first pass keeps the complete silhouette illuminated.
+      ctx.globalAlpha = tier.prestige === "celestial" ? .38 : .29;
+      ctx.shadowBlur = (tier.prestige === "celestial" ? 8 : 6) * field.unit;
+      ctx.lineWidth = bat.width + (tier.prestige === "celestial" ? 2.7 : 2.2) * field.unit;
       ctx.beginPath(); ctx.moveTo(barrel.x, barrel.y); ctx.lineTo(bat.x2, bat.y2); ctx.stroke();
       ctx.restore();
     }
@@ -2948,8 +2956,11 @@
       ctx.globalAlpha = .08 + comboStrength * .16;
       ctx.strokeStyle = comboColor;
       ctx.shadowColor = comboColor;
-      ctx.shadowBlur = (3 + comboStrength * 7) * field.unit;
-      ctx.lineWidth = bat.width + (1.8 + comboStrength * 2.4) * field.unit;
+      ctx.shadowBlur = (3 + comboStrength * 8) * field.unit;
+      ctx.lineWidth = bat.width + (1.8 + comboStrength * 2.6) * field.unit;
+      ctx.beginPath(); ctx.moveTo(bat.x1, bat.y1); ctx.lineTo(bat.x2, bat.y2); ctx.stroke();
+      ctx.globalAlpha *= .72;
+      ctx.lineWidth += 1.2 * field.unit;
       ctx.beginPath(); ctx.moveTo(barrel.x, barrel.y); ctx.lineTo(bat.x2, bat.y2); ctx.stroke();
       ctx.restore();
     }
