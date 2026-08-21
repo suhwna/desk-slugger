@@ -3502,10 +3502,26 @@
   }
 
   const moonSpriteCache = new Map();
+  const aiMoonSprite = new Image();
+  aiMoonSprite.addEventListener("load", () => moonSpriteCache.clear(), { once: true });
+  aiMoonSprite.src = "assets/cinematic-moon.png";
 
   function cachedMoonSprite(radius) {
     const key = Math.round(radius);
     if (moonSpriteCache.has(key)) return moonSpriteCache.get(key);
+    if (aiMoonSprite.complete && aiMoonSprite.naturalWidth > 0) {
+      const extent = key;
+      const sprite = document.createElement("canvas");
+      sprite.width = extent * 2;
+      sprite.height = extent * 2;
+      const moonCtx = sprite.getContext("2d");
+      moonCtx.imageSmoothingEnabled = true;
+      moonCtx.imageSmoothingQuality = "high";
+      moonCtx.drawImage(aiMoonSprite, 0, 0, sprite.width, sprite.height);
+      const cached = { sprite, extent };
+      moonSpriteCache.set(key, cached);
+      return cached;
+    }
     const extent = Math.ceil(key * 1.5);
     const sprite = document.createElement("canvas");
     sprite.width = extent * 2;
@@ -3624,8 +3640,13 @@
   }
 
   let planeSpriteCache = null;
+  const aiPlaneSprite = new Image();
+  aiPlaneSprite.src = "assets/cinematic-plane.png";
 
   function cachedPlaneSprite() {
+    if (aiPlaneSprite.complete && aiPlaneSprite.naturalWidth > 0) {
+      return { sprite: aiPlaneSprite, width: aiPlaneSprite.naturalWidth, height: aiPlaneSprite.naturalHeight };
+    }
     if (planeSpriteCache) return planeSpriteCache;
     const sprite = document.createElement("canvas");
     sprite.width = 340;

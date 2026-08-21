@@ -37,3 +37,15 @@ test("a foul immediately breaks the current hit combo", () => {
   const foulHandler = source.slice(foulStart, swingStart);
   assert.match(foulHandler, /runStats\.fouls\+\+;[\s\S]*?combo = 0;[\s\S]*?ball\.hit = true;/);
 });
+
+test("cinematic AI sprites retain procedural fallbacks", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "renderer.js"), "utf8");
+  const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
+  assert.match(source, /aiPlaneSprite\.src = "assets\/cinematic-plane\.png"/);
+  assert.match(source, /aiMoonSprite\.src = "assets\/cinematic-moon\.png"/);
+  assert.match(source, /function cachedPlaneSprite\(\)/);
+  assert.match(source, /function cachedMoonSprite\(radius\)/);
+  assert.ok(packageJson.build.files.includes("assets/*.png"));
+  assert.ok(fs.statSync(path.join(__dirname, "..", "assets", "cinematic-plane.png")).size > 10000);
+  assert.ok(fs.statSync(path.join(__dirname, "..", "assets", "cinematic-moon.png")).size > 10000);
+});

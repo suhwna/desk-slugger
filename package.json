@@ -1,6 +1,6 @@
 {
   "name": "desk-slugger",
-  "version": "0.8.9",
+  "version": "0.8.10",
   "description": "A transparent desktop-mate baseball game controlled by mouse movement.",
   "main": "main.js",
   "author": "Desk Slugger",
@@ -33,6 +33,7 @@
       "icon.png",
       "icon.ico",
       "icon-tray.png",
+      "assets/*.png",
       "ranking-config.json",
       "changelog.json",
       "package.json"
