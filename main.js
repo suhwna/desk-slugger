@@ -11,12 +11,13 @@ const rankingConfig = require("./ranking-config.json");
 const bundledChangelog = require("./changelog.json");
 const GameRules = require("./game-rules.js");
 
-const APP_ID = "com.deskslugger.game";
+const APP_ID = "com.deskslugger.arcade";
+const APP_NAME = "Desk Slugger Arcade";
 const APP_ICON = path.join(__dirname, "icon.ico");
 const TRAY_ICON = path.join(__dirname, "icon-tray.png");
 const UPDATE_DOWNLOAD_TIMEOUT_MS = 180000;
 
-app.setName("Desk Slugger");
+app.setName(APP_NAME);
 app.setAppUserModelId(APP_ID);
 
 let overlay;
@@ -64,7 +65,7 @@ function createOverlay() {
   const bounds = metrics.workArea;
   overlay = new BrowserWindow({
     ...bounds,
-    title: "Desk Slugger",
+    title: APP_NAME,
     icon: APP_ICON,
     transparent: true,
     backgroundColor: "#00000000",
@@ -322,7 +323,7 @@ async function checkForUpdate({ silentWhenCurrent = false, silentErrors = false 
       buttons: ["받기", "나중에"], defaultId: 0, cancelId: 1, noLink: true, icon: APP_ICON
     });
     if (choice.response !== 0) return;
-    tray.setToolTip(`Desk Slugger · ${manifest.version} 다운로드 중`);
+    tray.setToolTip(`${APP_NAME} · ${manifest.version} 다운로드 중`);
     downloadedPath = await downloadUpdate(manifest);
     await installDownloadedUpdate(downloadedPath);
   } catch (error) {
@@ -330,7 +331,7 @@ async function checkForUpdate({ silentWhenCurrent = false, silentErrors = false 
     if (!silentErrors) await dialog.showMessageBox({ type: "error", title: "업데이트 실패", message: "업데이트하지 못했습니다.", detail: error?.message || String(error), buttons: ["확인"], noLink: true, icon: APP_ICON });
   } finally {
     updateBusy = false;
-    if (tray && !tray.isDestroyed()) tray.setToolTip("Desk Slugger");
+    if (tray && !tray.isDestroyed()) tray.setToolTip(APP_NAME);
     rebuildTrayMenu();
   }
 }
@@ -374,7 +375,7 @@ async function showVersion() {
   await dialog.showMessageBox({
     type: "info",
     title: "버전",
-    message: `Desk Slugger ${currentVersion}`,
+    message: `${APP_NAME} ${currentVersion}`,
     detail: changelogDetail(history, currentVersion, latestVersion),
     buttons: ["확인"],
     defaultId: 0,
@@ -385,7 +386,7 @@ async function showVersion() {
 
 function createTray() {
   tray = new Tray(trayIcon());
-  tray.setToolTip("Desk Slugger");
+  tray.setToolTip(APP_NAME);
   tray.on("click", () => {
     if (!overlay) return;
     overlay.isVisible() ? overlay.hide() : overlay.showInactive();

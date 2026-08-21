@@ -1719,12 +1719,7 @@
       loftAssist = GameRules.LUCKY_HIT_PROFILE.loftAssist;
       launchDegrees = GameRules.LUCKY_HIT_PROFILE.launchDegrees;
     }
-    const launchAngle = launchDegrees * Math.PI / 180;
     const accuracy = center * .56 + sweet * .44;
-    const perfectContact = luckyHit || (center >= .82 && sweet >= .8 && power >= .86);
-    const strengthIndex = luckyHit ? HIT_STRENGTHS.length - 1 : hitStrengthIndex(quality, power, center, sweet);
-    const trajectory = trajectoryIndex(launchDegrees);
-    const strengthVelocity = [.88, .94, 1, 1.05, 1.1, 1.15][strengthIndex];
     const pitchSpeed = Math.max(0, ball.pitchWorldSpeed || 0);
     const contactVx = contact.vx * contactEnergy.lever;
     const contactVy = contact.vy * contactEnergy.lever;
@@ -1732,12 +1727,6 @@
       ? clamp(-(contactVx * (ball.pitchWorldVx || 0) + contactVy * (ball.pitchWorldVy || 0)) / Math.max(1, contactEnergy.contactSpeed * pitchSpeed), 0, 1)
       : 0;
     const pitchMomentumBonus = GameRules.pitchMomentumBonus(pitchSpeed) * lerp(.35, 1, opposingImpact) * lerp(.65, 1, quality);
-    const exitSpeed = GameRules.FLIGHT_PHYSICS.referenceWidth * (.34 + power * .68) * strengthVelocity * (1 + pitchMomentumBonus);
-    const carry = luckyHit ? GameRules.LUCKY_HIT_PROFILE.carry : clamp((power - .42) / .58, 0, 1) * clamp((launchDegrees - 20) / 34, 0, 1);
-    const lowPowerSupport = loftAssist * clamp((.7 - power) / .32, 0, 1) * .08;
-    const verticalBonus = luckyHit ? GameRules.LUCKY_HIT_PROFILE.verticalBonus : clamp(carry * .18 + loftAssist * .14 + lowPowerSupport, 0, .32);
-    const verticalBoost = 1 + verticalBonus;
-    const backspin = luckyHit ? GameRules.LUCKY_HIT_PROFILE.backspin : clamp(undercut * .66 + upward * .42, -1, 1);
 
     if (GameRules.isFoulContact({ quality, power, center, sweet, direction, luckyHit })) {
       beginFoulBall(contact, bat, {
@@ -1750,6 +1739,27 @@
       });
       return;
     }
+
+    const arcade = GameRules.arcadeHitProfile({
+      power,
+      quality,
+      upward,
+      undercut,
+      loftIntent,
+      launchDegrees,
+      pitchMomentumBonus,
+      luckyHit
+    });
+    power = arcade.power;
+    launchDegrees = arcade.launchDegrees;
+    const launchAngle = launchDegrees * Math.PI / 180;
+    const perfectContact = luckyHit || (center >= .82 && sweet >= .8 && power >= .86);
+    const strengthIndex = luckyHit ? HIT_STRENGTHS.length - 1 : hitStrengthIndex(quality, power, center, sweet);
+    const trajectory = trajectoryIndex(launchDegrees);
+    const exitSpeed = arcade.exitSpeed * [.88, .94, 1, 1.05, 1.1, 1.15][strengthIndex];
+    const carry = clamp((power - .48) / .52, 0, 1) * clamp((launchDegrees - 14) / 42, 0, 1);
+    const verticalBoost = arcade.verticalBoost;
+    const backspin = arcade.backspin;
 
     const impactX = contact.ball.x;
     const impactY = contact.ball.y;
@@ -1773,18 +1783,14 @@
     ball.worldVz = exitSpeed * Math.sin(launchAngle) * verticalBoost;
     ball.worldDepth = 0;
     ball.worldDepthV = bat.depth * GameRules.FLIGHT_PHYSICS.referenceHeight * .075;
-    ball.gravityScale = clamp(
-      1 - carry * .025 - loftAssist * .07,
-      .9,
-      1
-    );
+    ball.gravityScale = arcade.gravityScale;
     ball.undercut = undercut;
     ball.backspin = backspin;
     ball.aeroSpeed = exitSpeed;
     const aeroRatio = clamp(exitSpeed / 900, .25, 1.2);
-    ball.dragRate = GameRules.FLIGHT_PHYSICS.airDrag * clamp(exitSpeed / 900, .45, 1.35);
+    ball.dragRate = arcade.dragRate;
     ball.liftAcceleration = GameRules.FLIGHT_PHYSICS.gravity * (
-      GameRules.FLIGHT_PHYSICS.backspinLift * Math.max(0, backspin)
+      GameRules.ARCADE_PHYSICS.backspinLift * Math.max(0, backspin)
       - GameRules.FLIGHT_PHYSICS.topspinDrop * Math.max(0, -backspin)
     ) * aeroRatio;
     ball.carry = carry;

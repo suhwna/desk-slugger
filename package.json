@@ -1,6 +1,6 @@
 {
   "name": "desk-slugger",
-  "version": "0.8.4",
+  "version": "0.8.5",
   "description": "A transparent desktop-mate baseball game controlled by mouse movement.",
   "main": "main.js",
   "author": "Desk Slugger",
@@ -9,7 +9,8 @@
     "start": "electron .",
     "test": "node --test",
     "ranking-server": "node ranking-server.js",
-    "dist": "electron-builder --win portable && node publish-update.js",
+    "dist": "electron-builder --win portable",
+    "dist:arcade": "electron-builder --win portable",
     "dist:signed": "node scripts/signing-preflight.js && electron-builder --win portable && node scripts/verify-signature.js && node publish-update.js",
     "publish-update": "node publish-update.js"
   },
@@ -18,8 +19,8 @@
     "electron-builder": "^26.0.12"
   },
   "build": {
-    "appId": "com.deskslugger.game",
-    "productName": "Desk Slugger",
+    "appId": "com.deskslugger.arcade",
+    "productName": "Desk Slugger Arcade",
     "icon": "icon.ico",
     "asar": true,
     "files": [
@@ -40,7 +41,7 @@
     "win": {
       "icon": "icon.ico",
       "target": "portable",
-      "artifactName": "Desk-Slugger-${version}.exe"
+      "artifactName": "Desk-Slugger-Arcade-${version}.exe"
     }
   },
   "allowScripts": {

@@ -41,6 +41,21 @@
     backspinLift: .18,
     topspinDrop: .06
   });
+  const ARCADE_PHYSICS = Object.freeze({
+    minimumPower: .48,
+    powerCurve: .74,
+    baseExitSpeed: .39,
+    powerExitSpeed: .68,
+    minimumFlyAngle: 14,
+    loftAngleAssist: 8,
+    maximumLaunchAngle: 64,
+    baseVerticalBoost: .035,
+    maximumVerticalBoost: .28,
+    minimumGravityScale: .82,
+    airDrag: .029,
+    backspinLift: .2,
+    pitchMomentumScale: 1.35
+  });
   const LUCKY_HIT_CHANCE = .01;
   const LUCKY_LAUNCH_DEGREES = 48;
   const LUCKY_HIT_PROFILE = Object.freeze({
@@ -172,6 +187,61 @@
       contactSpeed,
       lever,
       accuracy
+    });
+  }
+
+  function arcadeHitProfile(contact = {}) {
+    const rawPower = Math.max(0, Math.min(1, Number(contact.power) || 0));
+    const quality = Math.max(0, Math.min(1, Number(contact.quality) || 0));
+    const upward = Math.max(-1, Math.min(1, Number(contact.upward) || 0));
+    const undercut = Math.max(-1, Math.min(1, Number(contact.undercut) || 0));
+    const loftIntent = Math.max(0, Math.min(1, Number(contact.loftIntent) || 0));
+    const originalLaunch = Math.max(-12, Math.min(72, Number(contact.launchDegrees) || 0));
+    const pitchMomentum = Math.max(0, Math.min(.08, Number(contact.pitchMomentumBonus) || 0));
+    const luckyHit = Boolean(contact.luckyHit);
+    if (luckyHit) {
+      const exitSpeed = FLIGHT_PHYSICS.referenceWidth
+        * (ARCADE_PHYSICS.baseExitSpeed + ARCADE_PHYSICS.powerExitSpeed)
+        * (1 + pitchMomentum * ARCADE_PHYSICS.pitchMomentumScale);
+      return Object.freeze({
+        power: 1,
+        launchDegrees: LUCKY_HIT_PROFILE.launchDegrees,
+        exitSpeed,
+        verticalBoost: 1 + ARCADE_PHYSICS.maximumVerticalBoost,
+        gravityScale: ARCADE_PHYSICS.minimumGravityScale,
+        backspin: 1,
+        dragRate: ARCADE_PHYSICS.airDrag
+      });
+    }
+
+    const power = Math.min(1, ARCADE_PHYSICS.minimumPower
+      + (1 - ARCADE_PHYSICS.minimumPower) * Math.pow(rawPower, ARCADE_PHYSICS.powerCurve));
+    const solidContact = Math.max(0, Math.min(1, (quality - .32) / .68));
+    const topped = upward < -.2 || undercut < -.3 || originalLaunch < 8;
+    let launchDegrees = originalLaunch;
+    if (!topped) {
+      launchDegrees += 2 + loftIntent * ARCADE_PHYSICS.loftAngleAssist + solidContact * 2;
+      launchDegrees = Math.max(ARCADE_PHYSICS.minimumFlyAngle, launchDegrees);
+    }
+    launchDegrees = Math.max(-8, Math.min(ARCADE_PHYSICS.maximumLaunchAngle, launchDegrees));
+    const usefulLoft = Math.max(0, Math.min(1, (launchDegrees - 12) / 45));
+    const verticalBonus = ARCADE_PHYSICS.baseVerticalBoost
+      + usefulLoft * .13 + loftIntent * .06 + solidContact * .025;
+    const exitSpeed = FLIGHT_PHYSICS.referenceWidth
+      * (ARCADE_PHYSICS.baseExitSpeed + power * ARCADE_PHYSICS.powerExitSpeed)
+      * (1 + pitchMomentum * ARCADE_PHYSICS.pitchMomentumScale);
+    const gravityScale = Math.max(ARCADE_PHYSICS.minimumGravityScale,
+      Math.min(.97, .97 - usefulLoft * .08 - solidContact * .025));
+    const backspin = Math.max(-1, Math.min(1,
+      undercut * .58 + upward * .34 + usefulLoft * .28));
+    return Object.freeze({
+      power,
+      launchDegrees,
+      exitSpeed,
+      verticalBoost: 1 + Math.min(ARCADE_PHYSICS.maximumVerticalBoost, verticalBonus),
+      gravityScale,
+      backspin,
+      dragRate: ARCADE_PHYSICS.airDrag * Math.max(.72, Math.min(1.08, exitSpeed / 1900))
     });
   }
 
@@ -417,6 +487,7 @@
     HOME_RUN_REWARDS,
     BAT_TIER_UNLOCKS,
     FLIGHT_PHYSICS,
+    ARCADE_PHYSICS,
     LUCKY_HIT_CHANCE,
     LUCKY_LAUNCH_DEGREES,
     LUCKY_HIT_PROFILE,
@@ -433,6 +504,7 @@
     comboMultiplier,
     scoreWithCombo,
     contactEnergy,
+    arcadeHitProfile,
     samplePitchPath,
     closestPointOnSegment3d,
     sweptPointSegmentContact,

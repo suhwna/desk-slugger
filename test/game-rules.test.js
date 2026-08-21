@@ -62,6 +62,69 @@ test("ordinary solid contact keeps enough energy to drive the ball", () => {
   assert.ok(handle.power < ordinary.power);
 });
 
+test("arcade physics boosts valid contact while preserving topped balls", () => {
+  const weak = rules.arcadeHitProfile({
+    power: .38, quality: .4, upward: 0, undercut: 0,
+    loftIntent: .1, launchDegrees: 16, pitchMomentumBonus: 0
+  });
+  const ordinary = rules.arcadeHitProfile({
+    power: .72, quality: .65, upward: .2, undercut: .15,
+    loftIntent: .4, launchDegrees: 28, pitchMomentumBonus: .03
+  });
+  const uppercut = rules.arcadeHitProfile({
+    power: .9, quality: .82, upward: .7, undercut: .55,
+    loftIntent: .85, launchDegrees: 48, pitchMomentumBonus: .06
+  });
+  const topped = rules.arcadeHitProfile({
+    power: .65, quality: .55, upward: -.5, undercut: -.55,
+    loftIntent: 0, launchDegrees: -5, pitchMomentumBonus: .02
+  });
+  assert.ok(weak.power > .7);
+  assert.ok(ordinary.power > weak.power);
+  assert.ok(ordinary.launchDegrees > 28);
+  assert.ok(uppercut.launchDegrees > ordinary.launchDegrees);
+  assert.ok(uppercut.verticalBoost > ordinary.verticalBoost);
+  assert.ok(uppercut.gravityScale < ordinary.gravityScale);
+  assert.equal(topped.launchDegrees, -5);
+});
+
+test("arcade trajectories keep low, normal and premium hits visibly distinct", () => {
+  function edgeRatio(profile) {
+    const angle = profile.launchDegrees * Math.PI / 180;
+    const state = {
+      x: 220, z: 15,
+      vx: profile.exitSpeed * Math.cos(angle),
+      vz: profile.exitSpeed * Math.sin(angle) * profile.verticalBoost,
+      gravityScale: profile.gravityScale,
+      backspin: profile.backspin,
+      aeroSpeed: profile.exitSpeed,
+      dragRate: profile.dragRate,
+      liftAcceleration: rules.FLIGHT_PHYSICS.gravity * (
+        rules.ARCADE_PHYSICS.backspinLift * Math.max(0, profile.backspin)
+        - rules.FLIGHT_PHYSICS.topspinDrop * Math.max(0, -profile.backspin)
+      ) * Math.min(1.2, Math.max(.25, profile.exitSpeed / 900))
+    };
+    const time = rules.timeToHorizontalPosition(state, 1800, 8);
+    assert.ok(time !== null);
+    return rules.advanceFlight(state, time).z / rules.FLIGHT_PHYSICS.referenceHeight;
+  }
+  const low = edgeRatio(rules.arcadeHitProfile({
+    power: .38, quality: .4, upward: 0, undercut: 0,
+    loftIntent: .1, launchDegrees: 16
+  }));
+  const normal = edgeRatio(rules.arcadeHitProfile({
+    power: .72, quality: .65, upward: .2, undercut: .15,
+    loftIntent: .4, launchDegrees: 28, pitchMomentumBonus: .03
+  }));
+  const premium = edgeRatio(rules.arcadeHitProfile({
+    power: .9, quality: .82, upward: .7, undercut: .55,
+    loftIntent: .85, launchDegrees: 48, pitchMomentumBonus: .06
+  }));
+  assert.ok(low > 0 && low < .22);
+  assert.ok(normal > .42 && normal < .84);
+  assert.ok(premium > .84);
+});
+
 test("pitch path has an exact endpoint and analytic velocity", () => {
   const pitch = {
     startX: 560, startY: 1010, targetX: 170, targetY: 1020,
