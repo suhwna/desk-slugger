@@ -1729,9 +1729,11 @@
     const pitchMomentumBonus = GameRules.pitchMomentumBonus(pitchSpeed) * lerp(.35, 1, opposingImpact) * lerp(.65, 1, quality);
 
     if (GameRules.isFoulContact({ quality, power, center, sweet, direction, luckyHit })) {
+      const foulStrengthIndex = hitStrengthIndex(quality, power, center, sweet);
+      const foulTrajectory = trajectoryIndex(launchDegrees);
       beginFoulBall(contact, bat, {
-        strengthIndex,
-        trajectoryIndex: trajectory,
+        strengthIndex: foulStrengthIndex,
+        trajectoryIndex: foulTrajectory,
         power,
         upward,
         undercut,
