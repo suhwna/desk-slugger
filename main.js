@@ -13,6 +13,7 @@ const GameRules = require("./game-rules.js");
 
 const APP_ID = "com.deskslugger.arcade";
 const APP_NAME = "Desk Slugger Arcade";
+const ARCADE_BUILD = true;
 const APP_ICON = path.join(__dirname, "icon.ico");
 const TRAY_ICON = path.join(__dirname, "icon-tray.png");
 const UPDATE_DOWNLOAD_TIMEOUT_MS = 180000;
@@ -303,6 +304,20 @@ async function showPendingUpdateFailure() {
 }
 
 async function checkForUpdate({ silentWhenCurrent = false, silentErrors = false } = {}) {
+  if (ARCADE_BUILD) {
+    if (!silentWhenCurrent && !silentErrors) {
+      await dialog.showMessageBox({
+        type: "info",
+        title: "업데이트",
+        message: "아케이드 실험판입니다.",
+        detail: "안정판 자동 업데이트와 분리되어 기존 Desk Slugger를 덮어쓰지 않습니다.",
+        buttons: ["확인"],
+        noLink: true,
+        icon: APP_ICON
+      });
+    }
+    return;
+  }
   if (updateBusy) return;
   updateBusy = true;
   rebuildTrayMenu();
@@ -365,6 +380,7 @@ async function showVersion() {
   let latestVersion = currentVersion;
   let history = bundledChangelog;
   try {
+    if (ARCADE_BUILD) throw new Error("Arcade builds use bundled release notes.");
     const manifest = await updateManifest();
     latestVersion = manifest.version;
     const remoteHistory = normalizedChangelog(manifest.history);

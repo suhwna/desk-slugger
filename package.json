@@ -11,8 +11,7 @@
     "ranking-server": "node ranking-server.js",
     "dist": "electron-builder --win portable",
     "dist:arcade": "electron-builder --win portable",
-    "dist:signed": "node scripts/signing-preflight.js && electron-builder --win portable && node scripts/verify-signature.js && node publish-update.js",
-    "publish-update": "node publish-update.js"
+    "dist:signed": "node scripts/signing-preflight.js && electron-builder --win portable && node scripts/verify-signature.js"
   },
   "devDependencies": {
     "electron": "^37.2.6",
