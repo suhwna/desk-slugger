@@ -52,7 +52,10 @@ test("cinematic AI sprites retain procedural fallbacks", () => {
   assert.match(source, /globalCompositeOperation = "destination-in"/);
   assert.match(source, /if \(!burningPlane\)/);
   assert.match(source, /if \(!damagedMoon\)/);
+  assert.match(source, /const size = clamp\(field\.playWidth \* \.094, 96, 168\)/);
   assert.ok(packageJson.build.files.includes("assets/*.png"));
+  assert.ok(fs.statSync(path.join(__dirname, "..", "icon.ico")).size > 100000);
+  assert.ok(fs.statSync(path.join(__dirname, "..", "icon-tray.png")).size > 1000);
   assert.ok(fs.statSync(path.join(__dirname, "..", "assets", "cinematic-plane.png")).size > 10000);
   assert.ok(fs.statSync(path.join(__dirname, "..", "assets", "cinematic-moon.png")).size > 10000);
   assert.ok(fs.statSync(path.join(__dirname, "..", "assets", "cinematic-plane-burning.png")).size > 10000);

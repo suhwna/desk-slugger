@@ -3787,7 +3787,9 @@
       const pathY = (value) => lerp(blast.y - 7 * field.unit, field.ground - 9 * field.unit, value * value);
       const planeX = pathX(crash);
       const planeY = pathY(crash);
-      const size = clamp(field.playWidth * .052, 52, 92);
+      // ASCENSION is a full-screen reward event: the aircraft needs to read as
+      // an actual passenger jet, not a tiny icon beside the impact.
+      const size = clamp(field.playWidth * .094, 96, 168);
       const burningPlane = cachedBurningPlaneSprite();
       const burnBlend = burningPlane ? smooth(clamp((crash - .16) / .34, 0, 1)) : 0;
 
