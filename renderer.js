@@ -1879,10 +1879,12 @@
     const speed = distance === Infinity ? 0 : distance / elapsed * 1000;
     const speedFactor = clamp((speed - 70) / 760, 0, 1);
     const baseLife = mode === "hit" ? .24 : mode === "pitch" ? .19 : mode === "return" ? .15 : .09;
-    const life = baseLife * lerp(.72, 1.12, speedFactor);
+    const readability = mode === "pitch" ? GameRules.pitchReadabilityProfile(ball) : null;
+    const life = baseLife * lerp(.72, 1.12, speedFactor) * (readability?.trailLifeScale || 1);
     ball.trail.push({ x, y, z, depth, screenY, r, at: now, life, speed, mode });
     ball.trail = ball.trail.filter((point) => (now - point.at) / 1000 < point.life);
-    if (ball.trail.length > 16) ball.trail.splice(0, ball.trail.length - 16);
+    const maximumPoints = 16 + (readability?.trailPointBonus || 0);
+    if (ball.trail.length > maximumPoints) ball.trail.splice(0, ball.trail.length - maximumPoints);
   }
 
   function updatePitchBall(dt) {
@@ -3248,11 +3250,29 @@
     const screenY = projectedBallY(shown.y, shown.z, shown.depth, shown.r, field);
     const activeMagic = phase === "pitch" && ball?.released && !ball.hit ? ball.magicEffect : null;
     const pitchProgress = clamp(ball?.t || 0, 0, 1);
+    const pitchReadability = phase === "pitch" && ball?.released
+      ? GameRules.pitchReadabilityProfile(ball)
+      : null;
     let visibility = 1;
     if (activeMagic === "vanish") {
       const disappear = smooth((pitchProgress - .4) / .07);
-      const reappear = smooth((pitchProgress - .59) / .08);
+      const reappearAt = pitchReadability?.vanishReappearProgress ?? .59;
+      const reappear = smooth((pitchProgress - reappearAt) / .075);
       visibility = 1 - disappear * (1 - reappear);
+    }
+    if (pitchReadability && ball.pitchTime < pitchReadability.releaseFlashLife) {
+      const progress = clamp(ball.pitchTime / pitchReadability.releaseFlashLife, 0, 1);
+      const radius = shown.r * lerp(4.6, 1.35, smooth(progress));
+      const releaseGlow = ctx.createRadialGradient(ball.startX, ball.startY, 0, ball.startX, ball.startY, radius);
+      releaseGlow.addColorStop(0, "rgba(255,255,255,.95)");
+      releaseGlow.addColorStop(.28, "rgba(126,232,255,.72)");
+      releaseGlow.addColorStop(1, "rgba(126,232,255,0)");
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = Math.pow(1 - progress, 1.35) * (.48 + pitchReadability.intensity * .42);
+      ctx.fillStyle = releaseGlow;
+      ctx.beginPath(); ctx.arc(ball.startX, ball.startY, radius, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
     }
     if (!shown.held && ball?.trail.length) {
       const now = performance.now();
@@ -3273,8 +3293,8 @@
         ctx.save();
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        ctx.shadowColor = ball?.luckyHit ? "#8dff9c" : comboGlow ? comboColor : colors.cream;
-        ctx.shadowBlur = shown.r * (.55 + comboGlow * 1.8);
+        ctx.shadowColor = ball?.luckyHit ? "#8dff9c" : pitchReadability ? "#8eefff" : comboGlow ? comboColor : colors.cream;
+        ctx.shadowBlur = shown.r * (.55 + comboGlow * 1.8 + (pitchReadability?.intensity || 0) * 1.15);
 
         // Draw a tapered ribbon one curved segment at a time. Age controls
         // opacity while speed controls thickness, so a bounce naturally loses
@@ -3284,7 +3304,8 @@
           const to = trail[index];
           const progress = index / Math.max(1, trail.length - 1);
           const speedFactor = clamp(((to.speed || 0) - 65) / 720, 0, 1);
-          const alpha = from.fade * lerp(.025, .2, progress) * lerp(.5, 1, speedFactor) * (1 + comboGlow * .45);
+          const alpha = from.fade * lerp(.025, .2, progress) * lerp(.5, 1, speedFactor)
+            * (1 + comboGlow * .45) * (pitchReadability?.trailAlphaScale || 1);
           if (alpha < .008) continue;
           const midX = (from.x + to.x) * .5;
           const midY = (from.screenY + to.screenY) * .5;
@@ -3295,6 +3316,18 @@
           ctx.moveTo(from.x, from.screenY);
           ctx.quadraticCurveTo(from.x, from.screenY, midX, midY);
           ctx.quadraticCurveTo(to.x, to.screenY, to.x, to.screenY);
+          ctx.stroke();
+        }
+        if (pitchReadability?.trueTrailAlpha > 0 && trail.length >= 3) {
+          const core = trail.slice(-Math.min(8, trail.length));
+          ctx.globalAlpha = pitchReadability.trueTrailAlpha * (activeMagic === "vanish" ? Math.max(.28, visibility) : 1);
+          ctx.strokeStyle = "#e9fdff";
+          ctx.shadowColor = "#55dfff";
+          ctx.shadowBlur = shown.r * 1.5;
+          ctx.lineWidth = Math.max(.55, shown.r * .24);
+          ctx.beginPath();
+          ctx.moveTo(core[0].x, core[0].screenY);
+          for (let index = 1; index < core.length; index++) ctx.lineTo(core[index].x, core[index].screenY);
           ctx.stroke();
         }
         ctx.restore();
@@ -3388,6 +3421,17 @@
       ctx.restore();
     }
     drawBallMark(shown.x, screenY, shown.r, visibility);
+    if (pitchReadability?.outlineAlpha > 0 && visibility > .04) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = visibility * pitchReadability.outlineAlpha;
+      ctx.strokeStyle = ball.bossLevel >= 3 ? "#ffffff" : "#8eefff";
+      ctx.shadowColor = ball.bossLevel >= 3 ? "#ffffff" : "#55dfff";
+      ctx.shadowBlur = shown.r * (2.1 + pitchReadability.intensity * 1.6);
+      ctx.lineWidth = Math.max(.65, shown.r * .2);
+      ctx.beginPath(); ctx.arc(shown.x, screenY, shown.r * 1.25, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
     ctx.globalAlpha = 1;
   }
 

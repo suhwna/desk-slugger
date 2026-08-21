@@ -245,6 +245,24 @@
     });
   }
 
+  function pitchReadabilityProfile(pitch = {}) {
+    const duration = Math.max(.2, Number(pitch.duration) || .8);
+    const bossLevel = Math.max(0, Math.min(3, Math.floor(Number(pitch.bossLevel) || 0)));
+    const speed = Math.max(0, Math.min(1, (.8 - duration) / .5));
+    const boss = bossLevel / 3;
+    const intensity = Math.max(0, Math.min(1, speed * .58 + boss * .62));
+    return Object.freeze({
+      intensity,
+      trailLifeScale: 1 + intensity * .72,
+      trailAlphaScale: 1 + intensity * .9,
+      trailPointBonus: Math.round(intensity * 8),
+      outlineAlpha: bossLevel ? .24 + intensity * .36 : intensity * .12,
+      releaseFlashLife: .09 + intensity * .09,
+      vanishReappearProgress: Math.max(.45, .59 - bossLevel * .035),
+      trueTrailAlpha: bossLevel ? .13 + intensity * .19 : 0
+    });
+  }
+
   function samplePitchPath(pitch = {}, elapsed = 0) {
     const duration = Math.max(1e-6, Number(pitch.duration) || 1);
     const u = Math.max(0, Math.min(1, (Number(elapsed) || 0) / duration));
@@ -505,6 +523,7 @@
     scoreWithCombo,
     contactEnergy,
     arcadeHitProfile,
+    pitchReadabilityProfile,
     samplePitchPath,
     closestPointOnSegment3d,
     sweptPointSegmentContact,

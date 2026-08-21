@@ -125,6 +125,19 @@ test("arcade trajectories keep low, normal and premium hits visibly distinct", (
   assert.ok(premium > .84);
 });
 
+test("faster boss pitches gain readability without changing their duration", () => {
+  const normal = rules.pitchReadabilityProfile({ duration: .7, bossLevel: 0 });
+  const duelTwo = rules.pitchReadabilityProfile({ duration: .46, bossLevel: 2, magicEffect: "illusion" });
+  const pitch = { duration: .3, bossLevel: 3, magicEffect: "vanish" };
+  const duelThree = rules.pitchReadabilityProfile(pitch);
+  assert.ok(duelTwo.trailLifeScale > normal.trailLifeScale);
+  assert.ok(duelThree.trailLifeScale > duelTwo.trailLifeScale);
+  assert.ok(duelThree.outlineAlpha > duelTwo.outlineAlpha);
+  assert.ok(duelThree.releaseFlashLife > normal.releaseFlashLife);
+  assert.ok(duelThree.vanishReappearProgress < duelTwo.vanishReappearProgress);
+  assert.equal(pitch.duration, .3);
+});
+
 test("pitch path has an exact endpoint and analytic velocity", () => {
   const pitch = {
     startX: 560, startY: 1010, targetX: 170, targetY: 1020,
