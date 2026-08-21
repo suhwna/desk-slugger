@@ -6,7 +6,7 @@ ENV PORT=47831
 ENV DATA_DIRECTORY=/app/ranking-data
 ENV UPDATE_DIRECTORY=/app/updates
 
-COPY ranking-server.js ./
+COPY ranking-server.js game-rules.js ./
 
 RUN mkdir -p /app/ranking-data /app/updates \
     && chown -R node:node /app

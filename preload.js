@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld("desktopGame", {
   rankingList: () => ipcRenderer.invoke("ranking-list"),
   startRankingSession: () => ipcRenderer.invoke("ranking-session"),
   rankingQualify: (score) => ipcRenderer.invoke("ranking-qualify", score),
-  submitScore: (nickname, score, sessionToken) => ipcRenderer.invoke("ranking-submit", { nickname, score, sessionToken }),
+  submitScore: (nickname, score, sessionToken, style) => ipcRenderer.invoke("ranking-submit", { nickname, score, sessionToken, style }),
   setInteractive: (interactive) => ipcRenderer.send("set-interactive", Boolean(interactive)),
   ready: () => ipcRenderer.send("renderer-ready")
 });

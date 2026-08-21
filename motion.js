@@ -41,6 +41,15 @@
         })
       ]
     },
+    pitcherBossSet: {
+      duration: .9, loop: false, ease: "easeOut",
+      frames: [
+        frame(0, { head:[1,-91], neck:[0,-72], shoulder:[-1,-66], hip:[1,-35], elbowL:[-13,-57], handL:[-3,-60], elbowR:[12,-56], handR:[3,-59], kneeL:[-12,-18], footL:[-21,0], kneeR:[12,-18], footR:[21,0] }),
+        frame(.28, { head:[-2,-92], neck:[-3,-73], shoulder:[-5,-67], hip:[-3,-36], elbowL:[-18,-62], handL:[-7,-68], elbowR:[16,-62], handR:[6,-67], kneeL:[-15,-21], footL:[-25,0], kneeR:[16,-21], footR:[27,0] }, "snap"),
+        frame(.58, { head:[-3,-90], neck:[-4,-71], shoulder:[-6,-65], hip:[-4,-35], elbowL:[-22,-59], handL:[-10,-64], elbowR:[20,-59], handR:[8,-64], kneeL:[-17,-22], footL:[-28,0], kneeR:[18,-22], footR:[30,0] }),
+        frame(1, { head:[-2,-91], neck:[-3,-72], shoulder:[-5,-66], hip:[-3,-36], elbowL:[-19,-60], handL:[-7,-65], elbowR:[17,-60], handR:[6,-65], kneeL:[-16,-21], footL:[-27,0], kneeR:[17,-21], footR:[29,0] })
+      ]
+    },
     pitcherWindup: {
       duration: 1.28, loop: false, ease: "easeInOut",
       frames: [

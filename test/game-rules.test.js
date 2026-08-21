@@ -37,6 +37,72 @@ test("non-boundary hits use distinct 100, 200, 300, 500 and 1000 point bands", (
   assert.equal(rules.scoreForBall(ball({ maxHeight: 151 }), field), 300);
   assert.equal(rules.scoreForBall(ball({ maxHeight: 271 }), field), 500);
   assert.equal(rules.scoreForBall(ball({ maxHeight: 431 }), field), 1000);
+  assert.equal(rules.scoreForBall(ball({ contactType: "FLY", grounded: true, maxHeight: 700 }), field), 100);
+});
+
+test("contact energy uses the actual bat contact point and preserves accuracy", () => {
+  const common = { tipSpeed: 700, quality: .72, center: .78, sweet: .78, batPower: 0 };
+  const handle = rules.contactEnergy({ ...common, contactT: .18 });
+  const barrel = rules.contactEnergy({ ...common, contactT: .76 });
+  const mishit = rules.contactEnergy({ tipSpeed: 700, quality: .2, center: 0, sweet: 0, contactT: .25 });
+  assert.ok(handle.contactSpeed < barrel.contactSpeed);
+  assert.ok(handle.power < barrel.power);
+  assert.ok(mishit.power < .5);
+  assert.ok(barrel.power > .8);
+});
+
+test("ordinary solid contact keeps enough energy to drive the ball", () => {
+  const ordinary = rules.contactEnergy({
+    tipSpeed: 520, quality: .62, center: .62, sweet: .62, contactT: .58, batPower: 0
+  });
+  const handle = rules.contactEnergy({
+    tipSpeed: 520, quality: .62, center: .62, sweet: .62, contactT: .18, batPower: 0
+  });
+  assert.ok(ordinary.power >= .85);
+  assert.ok(handle.power < ordinary.power);
+});
+
+test("pitch path has an exact endpoint and analytic velocity", () => {
+  const pitch = {
+    startX: 560, startY: 1010, targetX: 170, targetY: 1020,
+    duration: .42, acceleration: .46, curve: 18, lateBreak: 28,
+    pitchDepth: 14, wobble: 8, wobbleCycles: 3.2, depthWobble: 9
+  };
+  const end = rules.samplePitchPath(pitch, pitch.duration);
+  assert.ok(Math.abs(end.x - pitch.targetX) < 1e-10);
+  assert.ok(Math.abs(end.y - pitch.targetY) < 1e-10);
+  assert.ok(Math.abs(end.depth - pitch.pitchDepth) < 1e-10);
+  const at = pitch.duration * .73;
+  const epsilon = 1e-6;
+  const before = rules.samplePitchPath(pitch, at - epsilon);
+  const after = rules.samplePitchPath(pitch, at + epsilon);
+  const sample = rules.samplePitchPath(pitch, at);
+  assert.ok(Math.abs((after.x - before.x) / (epsilon * 2) - sample.vx) < .01);
+  assert.ok(Math.abs((after.y - before.y) / (epsilon * 2) - sample.vy) < .01);
+  assert.ok(Math.abs((after.depth - before.depth) / (epsilon * 2) - sample.depthV) < .01);
+});
+
+test("relative swept collision catches fast crossings and respects depth", () => {
+  const segment = { start: { x: 0, y: -20, z: 0 }, end: { x: 0, y: 20, z: 0 } };
+  const crossing = rules.sweptPointSegmentContact(
+    { x: -90, y: 0, z: 0 }, { x: 90, y: 0, z: 0 }, segment, segment, 5
+  );
+  const behind = rules.sweptPointSegmentContact(
+    { x: -90, y: 0, z: 18 }, { x: 90, y: 0, z: 18 }, segment, segment, 5
+  );
+  assert.ok(crossing.distance <= 5);
+  assert.ok(crossing.sweep > .4 && crossing.sweep < .6);
+  assert.ok(behind.distance > 5);
+});
+
+test("horizontal boundary time lands on the exact analytic crossing", () => {
+  const state = { x: 180, z: 50, vx: 1450, vz: 510, dragRate: .047, gravityScale: .94, backspin: .5 };
+  const target = 1660;
+  const time = rules.timeToHorizontalPosition(state, target, 3);
+  assert.ok(time !== null);
+  const crossing = rules.advanceFlight(state, time);
+  assert.ok(Math.abs(crossing.x - target) < 1e-8);
+  assert.equal(rules.timeToHorizontalPosition({ x: 0, vx: -10, dragRate: .1 }, 100, 3), null);
 });
 
 test("boundary score always wins over ordinary hit classification", () => {
@@ -157,4 +223,43 @@ test("lucky contact has an exact one-percent boundary and maximum profile", () =
   assert.equal(rules.LUCKY_HIT_PROFILE.carry, 1);
   assert.equal(rules.LUCKY_HIT_PROFILE.verticalBonus, .32);
   assert.equal(rules.LUCKY_HIT_PROFILE.backspin, .92);
+});
+
+test("hit streak multiplier grows in five readable steps and preserves score granularity", () => {
+  assert.equal(rules.comboMultiplier(2), 1);
+  assert.equal(rules.comboMultiplier(3), 1.1);
+  assert.equal(rules.comboMultiplier(5), 1.2);
+  assert.equal(rules.comboMultiplier(7), 1.35);
+  assert.equal(rules.comboMultiplier(10), 1.5);
+  assert.equal(rules.comboMultiplier(99), 1.5);
+  assert.equal(rules.scoreWithCombo(700, 7), 900);
+  assert.equal(rules.scoreWithCombo(3000, 10), 4500);
+  assert.equal(rules.scoreWithCombo(300, 3) % 100, 0);
+});
+
+test("fouls require weak contact and at least two clear mishit indicators", () => {
+  assert.equal(rules.isFoulContact({ quality: .46, power: .54, center: .18, sweet: .2, direction: .5 }), true);
+  assert.equal(rules.isFoulContact({ quality: .46, power: .54, center: .18, sweet: .7, direction: .08 }), true);
+  assert.equal(rules.isFoulContact({ quality: .46, power: .54, center: .18, sweet: .7, direction: .5 }), false);
+  assert.equal(rules.isFoulContact({ quality: .46, power: .54, center: .7, sweet: .7, direction: .08 }), false);
+  assert.equal(rules.isFoulContact({ quality: .52, power: .54, center: .1, sweet: .1, direction: .05 }), false);
+  assert.equal(rules.isFoulContact({ quality: .46, power: .62, center: .1, sweet: .1, direction: .05 }), false);
+  assert.equal(rules.isFoulContact({ quality: .3, power: .3, center: .1, sweet: .1, direction: .05, luckyHit: true }), false);
+});
+
+test("boss duels unlock once at 3000, 5000 and 10000 difficulty", () => {
+  assert.equal(rules.nextBossDuel(2999, []), null);
+  assert.equal(rules.nextBossDuel(3000, []).level, 1);
+  assert.equal(rules.nextBossDuel(7000, [1]).level, 2);
+  assert.equal(rules.nextBossDuel(10000, [1, 2]).level, 3);
+  assert.equal(rules.nextBossDuel(20000, [1, 2, 3]), null);
+});
+
+test("batting styles use distinct run statistics", () => {
+  assert.equal(rules.battingStyle({ hits: 4, luckyHits: 1 }), "LUCKY SLUGGER");
+  assert.equal(rules.battingStyle({ hits: 4, twoStrikeFouls: 3 }), "SURVIVOR");
+  assert.equal(rules.battingStyle({ hits: 4, contacts: 4, barrelHits: 2 }), "CONTACT MASTER");
+  assert.equal(rules.battingStyle({ hits: 4, highHits: 3 }), "LAUNCHER");
+  assert.equal(rules.battingStyle({ hits: 4, hardHits: 3 }), "POWER HITTER");
+  assert.equal(rules.battingStyle({ hits: 2 }), "BALANCED");
 });

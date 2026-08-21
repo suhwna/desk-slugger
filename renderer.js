@@ -8,6 +8,8 @@
   const scoreLabel = document.querySelector(".score-label");
   const finalScoreOutput = document.querySelector("#finalScore");
   const finalRankOutput = document.querySelector("#finalRank");
+  const battingStyleOutput = document.querySelector("#battingStyle");
+  const runSummaryOutput = document.querySelector("#runSummary");
   const personalBestOutput = document.querySelector("#personalBest");
   const batUnlockNotice = document.querySelector("#batUnlockNotice");
   const rankingStatus = document.querySelector("#rankingStatus");
@@ -49,11 +51,10 @@
     forwardTipSpeed: 30,
     cursorForwardRatio: .095,
     earliestPitchT: .36,
-    latestPitchT: 1.16,
+    latestPitchT: 1,
     contactPadding: 24,
-    // Keep only a sub-animation-frame of leniency. A long trail made the ball
-    // collide with a bat position that was no longer on screen, so the hit
-    // flash could appear just before/after the visible barrel reached it.
+    // Retain a short visual smear history only. Collision uses the current
+    // frame's synchronized ball and bat segments, never these old poses.
     timingMemory: .075
   };
   const BAT_TIERS = [
@@ -87,7 +88,6 @@
     { key: "MOONSHOT", label: "문샷", max: 65, spread: .45, ringSquash: .62, curve: -.16, gravity: 8, accent: "#ffffff" }
   ];
   const HOME_RUN_REWARDS = GameRules.HOME_RUN_REWARDS;
-
   let width = innerWidth;
   let height = innerHeight;
   let desktopLayout = {
@@ -105,6 +105,13 @@
   let paused = false;
   let score = 0;
   let difficultyScore = 0;
+  let combo = 0;
+  let maxCombo = 0;
+  let runStats = freshRunStats();
+  let finalBattingStyle = GameRules.BATTING_STYLES.BALANCED;
+  let lastHitStrength = -1;
+  let lastHitTrajectory = -1;
+  let bossDuel = { active: false, level: 0, pitchesLeft: 0, completed: new Set(), bonus: 0 };
   let personalBest = Math.max(0, Number.parseInt(localStorage.getItem("desk-slugger-personal-best") || "0", 10) || 0);
   let runBatTier = null;
   let challengerBatPreview = false;
@@ -198,6 +205,13 @@
     setPersonalBest(score);
     const currentTierIndex = GameRules.batTierIndexForScore(personalBest);
     return currentTierIndex > previousTierIndex ? BAT_TIERS[currentTierIndex] : null;
+  }
+
+  function freshRunStats() {
+    return {
+      contacts: 0, hits: 0, hardHits: 0, barrelHits: 0, perfectHits: 0,
+      highHits: 0, fouls: 0, twoStrikeFouls: 0, luckyHits: 0, magicHits: 0
+    };
   }
 
   function beginRankingSession() {
@@ -366,6 +380,13 @@
     runBatTier = batTierForScore(personalBest);
     score = 0;
     difficultyScore = 0;
+    combo = 0;
+    maxCombo = 0;
+    runStats = freshRunStats();
+    finalBattingStyle = GameRules.BATTING_STYLES.BALANCED;
+    lastHitStrength = -1;
+    lastHitTrajectory = -1;
+    bossDuel = { active: false, level: 0, pitchesLeft: 0, completed: new Set(), bonus: 0 };
     strikes = 0;
     pitchNumber = 0;
     particles = [];
@@ -405,8 +426,12 @@
     scoreLabel.hidden = false;
     finalScoreOutput.hidden = false;
     finalRankOutput.hidden = false;
+    battingStyleOutput.hidden = false;
+    runSummaryOutput.hidden = false;
     batUnlockNotice.hidden = true;
     batUnlockNotice.textContent = "";
+    battingStyleOutput.textContent = "BALANCED";
+    runSummaryOutput.textContent = "";
     personalBestOutput.textContent = `BEST ${personalBest.toLocaleString()}`;
     restartButton.textContent = "다시 하기";
     nicknameInput.disabled = false;
@@ -434,7 +459,15 @@
       rank.textContent = `${index + 1}`;
       const name = document.createElement("span");
       name.className = "rank-name";
-      name.textContent = entry?.nickname || "—";
+      const nickname = document.createElement("span");
+      nickname.textContent = entry?.nickname || "—";
+      name.append(nickname);
+      if (entry?.style) {
+        const style = document.createElement("small");
+        style.className = "rank-style";
+        style.textContent = entry.style;
+        name.append(style);
+      }
       const points = document.createElement("span");
       points.className = "rank-score";
       points.textContent = entry ? Number(entry.score).toLocaleString() : "—";
@@ -475,6 +508,8 @@
     scoreLabel.hidden = true;
     finalScoreOutput.hidden = true;
     finalRankOutput.hidden = true;
+    battingStyleOutput.hidden = true;
+    runSummaryOutput.hidden = true;
     batUnlockNotice.hidden = true;
     rankingForm.hidden = true;
     rankingList.hidden = true;
@@ -505,6 +540,8 @@
     scoreLabel.hidden = false;
     finalScoreOutput.hidden = false;
     finalRankOutput.hidden = false;
+    battingStyleOutput.hidden = false;
+    runSummaryOutput.hidden = false;
     batUnlockNotice.hidden = true;
     restartButton.textContent = "다시 하기";
     document.body.classList.remove("result-open");
@@ -563,7 +600,7 @@
     setRankingStatus("랭킹 등록 중");
     const token = rankingRequestToken;
     try {
-      const result = await window.desktopGame.submitScore(nickname, score, rankingSessionToken);
+      const result = await window.desktopGame.submitScore(nickname, score, rankingSessionToken, finalBattingStyle);
       if (token !== rankingRequestToken || phase !== "gameover") return;
       if (!result?.ok) {
         rankingForm.hidden = true;
@@ -583,6 +620,24 @@
       submitScoreButton.disabled = false;
       setRankingStatus("등록 실패 · 서버 연결 확인", "failed");
     }
+  }
+
+  function beginPendingBossDuel() {
+    if (bossDuel.active) return false;
+    const duel = GameRules.nextBossDuel(difficultyScore, bossDuel.completed);
+    if (!duel) return false;
+    bossDuel.active = true;
+    bossDuel.level = duel.level;
+    bossDuel.pitchesLeft = 3;
+    bossDuel.bonus = duel.bonus;
+    phase = "boss-intro";
+    phaseTime = 0;
+    ball = null;
+    resetSwing();
+    const field = scene();
+    addFeedback(`DUEL ${duel.level}`, field.pitcher.x, field.ground - 42 * field.unit, duel.level === 3 ? "#ff6655" : colors.yellow, 13, 1.05);
+    burst(field.pitcher.x, field.ground - 35 * field.unit, duel.level === 3 ? "#ff6655" : colors.yellow, 12 + duel.level * 4, .7);
+    return true;
   }
 
   function pitchPreset() {
@@ -662,9 +717,16 @@
       [pitches.ultraMagic, pitches.ultraVanish, pitches.ultraIllusion],
       [pitches.hyperRandom]
     ];
-    const pool = pools[stage];
-    const selected = { ...pool[(pitchNumber - 1) % pool.length], stage };
-    if (stage === 7) {
+    let pool = pools[stage];
+    if (bossDuel.active) {
+      pool = bossDuel.level === 1
+        ? [pitches.powerFast, pitches.fastBreak, pitches.magic]
+        : bossDuel.level === 2
+          ? [pitches.ultraFast, pitches.ultraBreak, pitches.ultraMagic, pitches.ultraVanish, pitches.ultraIllusion]
+          : [pitches.hyperRandom];
+    }
+    const selected = { ...pool[(pitchNumber - 1) % pool.length], stage, bossLevel: bossDuel.active ? bossDuel.level : 0 };
+    if (stage === 7 || selected.bossLevel === 3) {
       const magicRoll = Math.random();
       selected.magicEffect = magicRoll < .32 ? "vanish" : magicRoll < .68 ? "illusion" : null;
     }
@@ -722,6 +784,9 @@
       returning: false,
       returned: false,
       hit: false,
+      foul: false,
+      scoreAwarded: false,
+      comboCounted: false,
       caught: false,
       grounded: false,
       bounces: 0,
@@ -737,12 +802,16 @@
       boundaryScoreAwarded: false,
       boundaryPoints: 0,
       luckyHit: false,
+      bossLevel: preset.bossLevel || 0,
       magicEffect: preset.magicEffect || null,
       kind: preset.name
     });
   }
 
   function batterAnimation() {
+    if (phase === "gameover" && lastOutcome === "STRIKE OUT") {
+      return { clip: "batterMiss", time: window.StickMotion.clips.batterMiss.duration };
+    }
     if (phase === "return" && lastOutcome === "STRIKE" && catcherTime < .72) {
       return { clip: "batterMiss", time: stepTime(catcherTime) };
     }
@@ -825,6 +894,7 @@
       x1: handle.x, y1: handle.y,
       gripX: gripEnd.x, gripY: gripEnd.y,
       x2: tip.x, y2: tip.y,
+      z1: handle.z, gripZ: gripEnd.z, z2: tip.z,
       angle: Math.atan2(tip.y - handle.y, tip.x - handle.x),
       depth: vector.z,
       width: 1.9 * field.unit * tip.perspective * lerp(.72, 1.28, depthFactor),
@@ -992,60 +1062,64 @@
     }
   }
 
-  function closestOnSegment(px, py, x1, y1, x2, y2) {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const size = dx * dx + dy * dy;
-    const t = size ? clamp(((px - x1) * dx + (py - y1) * dy) / size, 0, 1) : 0;
-    const x = x1 + t * dx;
-    const y = y1 + t * dy;
-    return { t, x, y, offsetX: x - px, offsetY: y - py, distance: Math.hypot(px - x, py - y) };
+  function collisionPoint(x, y, depth = 0, field = scene()) {
+    const scale = Math.max(1e-6, field.physicsScaleY);
+    return {
+      x: (x - field.primaryX) / scale,
+      y: (y - field.primaryY) / scale,
+      z: depth / scale
+    };
   }
 
-  function sweptBatContact(px, py, previous, current, radius) {
-    const movement = Math.max(
-      Math.hypot(current.x1 - previous.x1, current.y1 - previous.y1),
-      Math.hypot(current.x2 - previous.x2, current.y2 - previous.y2)
+  function virtualBatSegment(bat, field = scene()) {
+    return {
+      start: collisionPoint(bat.x1, bat.y1, bat.z1 || 0, field),
+      end: collisionPoint(bat.x2, bat.y2, bat.z2 || 0, field)
+    };
+  }
+
+  function interpolatedBat(previous, current, mix) {
+    return {
+      pivot: {
+        x: lerp(previous.pivot.x, current.pivot.x, mix),
+        y: lerp(previous.pivot.y, current.pivot.y, mix)
+      },
+      x1: lerp(previous.x1, current.x1, mix),
+      y1: lerp(previous.y1, current.y1, mix),
+      z1: lerp(previous.z1 || 0, current.z1 || 0, mix),
+      gripX: lerp(previous.gripX, current.gripX, mix),
+      gripY: lerp(previous.gripY, current.gripY, mix),
+      gripZ: lerp(previous.gripZ || 0, current.gripZ || 0, mix),
+      x2: lerp(previous.x2, current.x2, mix),
+      y2: lerp(previous.y2, current.y2, mix),
+      z2: lerp(previous.z2 || 0, current.z2 || 0, mix),
+      angle: lerp(previous.angle, current.angle, mix),
+      depth: lerp(previous.depth, current.depth, mix),
+      width: lerp(previous.width, current.width, mix),
+      perspective: lerp(previous.perspective, current.perspective, mix)
+    };
+  }
+
+  function relativeBatContact(previousBall, currentBall, previousBat, currentBat, radius, field = scene()) {
+    const from = collisionPoint(previousBall.x, previousBall.y, previousBall.depth || 0, field);
+    const to = collisionPoint(currentBall.x, currentBall.y, currentBall.depth || 0, field);
+    const contact = GameRules.sweptPointSegmentContact(
+      from,
+      to,
+      virtualBatSegment(previousBat, field),
+      virtualBatSegment(currentBat, field),
+      radius
     );
-    const steps = clamp(Math.ceil(movement / Math.max(2, radius * .55)), 1, 24);
-    let best = { t: 0, distance: Infinity };
-    for (let index = 0; index <= steps; index++) {
-      const mix = index / steps;
-      const sample = closestOnSegment(
-        px, py,
-        lerp(previous.x1, current.x1, mix), lerp(previous.y1, current.y1, mix),
-        lerp(previous.x2, current.x2, mix), lerp(previous.y2, current.y2, mix)
-      );
-      if (sample.distance < best.distance) {
-        best = {
-          ...sample,
-          sweep: mix,
-          bat: {
-            pivot: {
-              x: lerp(previous.pivot.x, current.pivot.x, mix),
-              y: lerp(previous.pivot.y, current.pivot.y, mix)
-            },
-            x1: lerp(previous.x1, current.x1, mix),
-            y1: lerp(previous.y1, current.y1, mix),
-            gripX: lerp(previous.gripX, current.gripX, mix),
-            gripY: lerp(previous.gripY, current.gripY, mix),
-            x2: lerp(previous.x2, current.x2, mix),
-            y2: lerp(previous.y2, current.y2, mix),
-            angle: lerp(previous.angle, current.angle, mix),
-            depth: lerp(previous.depth, current.depth, mix),
-            width: lerp(previous.width, current.width, mix),
-            perspective: lerp(previous.perspective, current.perspective, mix)
-          }
-        };
-      }
-    }
-    return best;
-  }
-
-  function assistedBatContact(px, py, current, radius) {
-    const virtualRaw = virtualCursorVelocity();
-    let best = {
-      ...sweptBatContact(px, py, previousPhysicsBat || current, current, radius),
+    const virtualRaw = virtualCursorVelocity(field);
+    const sweep = contact?.sweep || 0;
+    return {
+      ...contact,
+      bat: interpolatedBat(previousBat, currentBat, sweep),
+      ball: {
+        x: lerp(previousBall.x, currentBall.x, sweep),
+        y: lerp(previousBall.y, currentBall.y, sweep),
+        depth: lerp(previousBall.depth || 0, currentBall.depth || 0, sweep)
+      },
       speed: bat3d.tipSpeed,
       vx: bat3d.tipVx,
       vy: bat3d.tipVy,
@@ -1054,24 +1128,6 @@
       rawSpeed: virtualRaw.speed,
       age: 0
     };
-    for (let index = 0; index < batContactTrail.length; index++) {
-      const frame = batContactTrail[index];
-      const previous = index ? batContactTrail[index - 1].bat : frame.bat;
-      const candidate = sweptBatContact(px, py, previous, frame.bat, radius);
-      if (candidate.distance < best.distance) {
-        best = {
-          ...candidate,
-          speed: Math.max(frame.speed, swing.contactSpeed * .88),
-          vx: frame.vx || swing.contactVx,
-          vy: frame.vy || swing.contactVy,
-          rawVx: frame.rawVx,
-          rawVy: frame.rawVy,
-          rawSpeed: frame.rawSpeed,
-          age: frame.age
-        };
-      }
-    }
-    return best;
   }
 
   function predictedLandingX() {
@@ -1530,30 +1586,107 @@
     addHomeRunCelebrationParticles(field, y, reward);
   }
 
-  function checkSwing() {
+  function beginFoulBall(contact, bat, details) {
+    const field = scene();
+    const impactX = contact.ball?.x ?? ball.x;
+    const impactY = contact.ball?.y ?? ball.y;
+    ball.x = impactX;
+    ball.depth = contact.ball?.depth ?? ball.depth;
+    const wasTwoStrikes = strikes >= 2;
+    const addedStrike = !wasTwoStrikes;
+    if (addedStrike) strikes++;
+    runStats.fouls++;
+    if (wasTwoStrikes) runStats.twoStrikeFouls++;
+    ball.hit = true;
+    ball.foul = true;
+    ball.contactX = impactX;
+    ball.contactY = impactY;
+    ball.y = field.ground;
+    ball.worldX = toWorldX(impactX, field);
+    ball.worldZ = Math.max(toWorldZ(ball.baseR, field), toWorldZ(field.ground - impactY, field));
+    const upwardIntent = clamp(details.upward * .62 + details.undercut * .38, -1, 1);
+    const speedRatio = clamp((details.contactSpeed || 0) / 900, 0, 1);
+    ball.worldVx = -GameRules.FLIGHT_PHYSICS.referenceWidth * lerp(.12, .3, details.power) * lerp(.78, 1.12, speedRatio);
+    ball.worldVz = GameRules.FLIGHT_PHYSICS.referenceHeight * clamp(
+      .2 + Math.max(0, upwardIntent) * .31 + details.power * .14,
+      .22,
+      .68
+    );
+    ball.worldDepth = 0;
+    ball.worldDepthV = bat.depth * GameRules.FLIGHT_PHYSICS.referenceHeight * lerp(.08, .15, speedRatio);
+    ball.gravityScale = 1;
+    ball.backspin = clamp(details.undercut * .45 + details.upward * .25, -.6, .75);
+    ball.aeroSpeed = Math.hypot(ball.worldVx, ball.worldVz);
+    ball.dragRate = GameRules.FLIGHT_PHYSICS.airDrag * clamp(ball.aeroSpeed / 900, .45, 1.2);
+    ball.liftAcceleration = GameRules.FLIGHT_PHYSICS.gravity * GameRules.FLIGHT_PHYSICS.backspinLift * Math.max(0, ball.backspin) * clamp(ball.aeroSpeed / 900, .25, 1.1);
+    ball.grounded = false;
+    ball.bounces = 0;
+    syncFlightBallToScreen(field);
+    ball.spinRate = rand(34, 52) * (Math.random() < .5 ? -1 : 1);
+    ball.trail = [];
+    ball.strengthIndex = details.strengthIndex;
+    ball.trajectoryIndex = details.trajectoryIndex;
+    impactDisplayBat = contact.bat || bat;
+    phase = "foul";
+    phaseTime = 0;
+    lastOutcome = "FOUL";
+    swing.phase = "impact";
+    swing.time = 0;
+    swing.progress = Math.max(swing.progress, .72);
+    swing.outcome = "FOUL";
+    const impact = addImpact(impactX, impactY, {
+      strengthIndex: Math.min(2, details.strengthIndex),
+      trajectoryIndex: details.trajectoryIndex,
+      directionAngle: -Math.PI * .62,
+      depth: bat.depth,
+      power: details.power,
+      lifeScale: .7
+    });
+    impactFreeze = Math.max(.025, impact.strength.freeze / ANIMATION_FPS * .55);
+    impactFreezeMax = impactFreeze;
+    shake = Math.max(shake, 2.1);
+    addFeedback(addedStrike ? `FOUL · STRIKE ${strikes}` : "FOUL", impactX, impactY - 18 * field.unit, colors.cream, 10, .8);
+  }
+
+  function checkSwing(previousBallPosition) {
     const activeSwing = swing.phase === "forward"
-      || (swing.phase === "follow" && swing.time < .34)
-      || batContactTrail.length > 0;
+      || (swing.phase === "follow" && swing.time < .34);
     if (phase !== "pitch" || !ball?.released || ball.hit
       || ball.t < HITTING.earliestPitchT || ball.t > HITTING.latestPitchT || !activeSwing) return;
     // Collision and drawing now consume the exact same simulation sample.
     const bat = physicsBat || batPose();
+    const previousBat = previousPhysicsBat || bat;
     const field = scene();
     const batTier = activeBatTier();
-    const contactRadius = ball.r + (HITTING.contactPadding + batTier.accuracy * 12) * field.unit;
-    const contact = assistedBatContact(ball.x, ball.y, bat, contactRadius);
+    const contactRadius = ball.baseR / Math.max(1e-6, field.physicsScaleY) + HITTING.contactPadding + batTier.accuracy * 12;
+    const currentBallPosition = { x: ball.x, y: ball.y, depth: ball.depth || 0 };
+    const contact = relativeBatContact(
+      previousBallPosition || currentBallPosition,
+      currentBallPosition,
+      previousBat,
+      bat,
+      contactRadius,
+      field
+    );
     if (contact.distance > contactRadius || contact.speed < HITTING.minTipSpeed) return;
+    runStats.contacts++;
 
-    const center = clamp(1 - contact.distance / (ball.r + 19.5 * field.unit) + batTier.accuracy, 0, 1);
+    const ballRadius = ball.baseR / Math.max(1e-6, field.physicsScaleY);
+    const center = clamp(1 - contact.distance / (ballRadius + 19.5) + batTier.accuracy, 0, 1);
     const sweet = clamp(1 - Math.abs(contact.t - .76) / .4 + batTier.accuracy, 0, 1);
     const direction = clamp(contact.vx / Math.max(1, contact.speed), 0, 1);
     const timing = lerp(1, .9, clamp(contact.age / HITTING.timingMemory, 0, 1));
     const luckyHit = GameRules.isLuckyHit(Math.random());
     let quality = clamp((center * .4 + sweet * .34 + direction * .16) * timing + .12, .2, 1);
-    // A visible bat/ball touch should produce a satisfying result. Accuracy
-    // still separates a bloop from a perfect drive, but low-speed contact no
-    // longer dies directly in front of the batter.
-    let power = clamp((contact.speed / 620) * (.74 + quality * .72) * (1 + batTier.power), .38, 1);
+    let contactEnergy = GameRules.contactEnergy({
+      tipSpeed: contact.speed,
+      quality,
+      center,
+      sweet,
+      contactT: contact.t,
+      batPower: batTier.power
+    });
+    let power = contactEnergy.power;
     const projectedUpward = clamp(-contact.vy / Math.max(1, contact.speed), -1, 1);
     const rawUpward = (contact.rawSpeed || 0) > 45
       ? clamp(-contact.rawVy / contact.rawSpeed, -1, 1)
@@ -1563,7 +1696,7 @@
     const upward = lerp(projectedUpward, rawUpward, .62);
     // Positive offset means the bat passed below the ball's center. Unlike the
     // old unsigned distance, this lets an actual undercut create real loft.
-    const undercut = clamp((contact.y - ball.y) / Math.max(ball.r + 9 * field.unit, 1), -1, 1);
+    const undercut = clamp((contact.y - contact.point.y) / Math.max(ballRadius + 9, 1), -1, 1);
     const loftIntent = clamp(
       clamp(rawUpward, 0, 1) * .6
       + clamp(undercut, 0, 1) * .25
@@ -1582,6 +1715,7 @@
     if (luckyHit) {
       quality = GameRules.LUCKY_HIT_PROFILE.quality;
       power = GameRules.LUCKY_HIT_PROFILE.power;
+      contactEnergy = { ...contactEnergy, power: 1 };
       loftAssist = GameRules.LUCKY_HIT_PROFILE.loftAssist;
       launchDegrees = GameRules.LUCKY_HIT_PROFILE.launchDegrees;
     }
@@ -1592,8 +1726,10 @@
     const trajectory = trajectoryIndex(launchDegrees);
     const strengthVelocity = [.88, .94, 1, 1.05, 1.1, 1.15][strengthIndex];
     const pitchSpeed = Math.max(0, ball.pitchWorldSpeed || 0);
+    const contactVx = contact.vx * contactEnergy.lever;
+    const contactVy = contact.vy * contactEnergy.lever;
     const opposingImpact = pitchSpeed > 1
-      ? clamp(-(contact.vx * (ball.pitchWorldVx || 0) + contact.vy * (ball.pitchWorldVy || 0)) / Math.max(1, contact.speed * pitchSpeed), 0, 1)
+      ? clamp(-(contactVx * (ball.pitchWorldVx || 0) + contactVy * (ball.pitchWorldVy || 0)) / Math.max(1, contactEnergy.contactSpeed * pitchSpeed), 0, 1)
       : 0;
     const pitchMomentumBonus = GameRules.pitchMomentumBonus(pitchSpeed) * lerp(.35, 1, opposingImpact) * lerp(.65, 1, quality);
     const exitSpeed = GameRules.FLIGHT_PHYSICS.referenceWidth * (.34 + power * .68) * strengthVelocity * (1 + pitchMomentumBonus);
@@ -1603,8 +1739,23 @@
     const verticalBoost = 1 + verticalBonus;
     const backspin = luckyHit ? GameRules.LUCKY_HIT_PROFILE.backspin : clamp(undercut * .66 + upward * .42, -1, 1);
 
-    const impactX = ball.x;
-    const impactY = ball.y;
+    if (GameRules.isFoulContact({ quality, power, center, sweet, direction, luckyHit })) {
+      beginFoulBall(contact, bat, {
+        strengthIndex,
+        trajectoryIndex: trajectory,
+        power,
+        upward,
+        undercut,
+        contactSpeed: contactEnergy.contactSpeed
+      });
+      return;
+    }
+
+    const impactX = contact.ball.x;
+    const impactY = contact.ball.y;
+    ball.x = impactX;
+    ball.y = impactY;
+    ball.depth = contact.ball.depth;
     ball.hit = true;
     ball.contactX = impactX;
     ball.contactY = impactY;
@@ -1724,6 +1875,7 @@
 
   function updatePitchBall(dt) {
     const field = scene();
+    let activeDt = dt;
     if (!ball.released) {
       // The ball leaves on the reference release pose (throw clip frame 9),
       // not when the arm merely starts moving forward.
@@ -1735,36 +1887,29 @@
       }
       ball.released = true;
       ball.pitchTime = 0;
+      // If a render frame straddles the release pose, advance only the portion
+      // after release instead of granting the pitch one full extra frame.
+      activeDt = clamp(pitchClock - 1.74, 0, dt);
     }
-    ball.pitchTime += dt;
-    ball.spinPhase += ball.spinRate * dt;
+    const previousPitchPosition = { x: ball.x, y: ball.y, depth: ball.depth || 0 };
+    ball.pitchTime += activeDt;
+    ball.spinPhase += ball.spinRate * activeDt;
     ball.t = ball.pitchTime / ball.duration;
-    const previousPitchX = ball.x;
-    const previousPitchY = ball.y;
-    const previousPitchDepth = ball.depth;
-    const t = ball.t;
-    const clamped = clamp(t, 0, 1);
-    const spacing = lerp(clamped, clamped * clamped, ball.acceleration || 0);
-    ball.x = lerp(ball.startX, ball.targetX, spacing);
-    const lateShape = Math.pow(clamped, 3) * (1 - clamped) * 4;
-    const wobbleEnvelope = Math.sin(clamped * Math.PI);
-    const wobblePhase = clamped * Math.PI * (ball.wobbleCycles || 0);
-    ball.y = lerp(ball.startY, ball.targetY, spacing)
-      + Math.sin(clamped * Math.PI) * ball.curve
-      + lateShape * ball.lateBreak
-      + Math.sin(wobblePhase) * (ball.wobble || 0) * wobbleEnvelope;
-    ball.depth = ball.pitchDepth * clamped
-      + Math.cos(wobblePhase * .86) * (ball.depthWobble || 0) * wobbleEnvelope;
-    const velocityDt = Math.max(dt, 1 / 240);
-    ball.pitchWorldVx = (ball.x - previousPitchX) / Math.max(1e-6, field.physicsScaleX) / velocityDt;
-    ball.pitchWorldVy = (ball.y - previousPitchY) / Math.max(1e-6, field.physicsScaleY) / velocityDt;
-    ball.pitchWorldDepthV = (ball.depth - previousPitchDepth) / Math.max(1e-6, field.physicsScaleY) / velocityDt;
+    const sample = GameRules.samplePitchPath(ball, ball.pitchTime);
+    const maxPitchY = field.ground - ball.baseR - field.unit;
+    ball.x = sample.x;
+    ball.y = Math.min(sample.y, maxPitchY);
+    ball.depth = sample.depth;
+    ball.pitchWorldVx = sample.vx / Math.max(1e-6, field.physicsScaleX);
+    ball.pitchWorldVy = sample.y >= maxPitchY ? 0 : sample.vy / Math.max(1e-6, field.physicsScaleY);
+    ball.pitchWorldDepthV = sample.depthV / Math.max(1e-6, field.physicsScaleY);
     ball.pitchWorldSpeed = Math.hypot(ball.pitchWorldVx, ball.pitchWorldVy, ball.pitchWorldDepthV);
     ball.r = ball.baseR;
-    ball.y = Math.min(ball.y, field.ground - ball.r - field.unit);
     recordBallTrail(ball.x, ball.y, 0, ball.r, "pitch");
-    checkSwing();
-    if (t > 1.12 && phase === "pitch") missPitch();
+    checkSwing(previousPitchPosition);
+    // The physical pitch ends at the catcher's target. It no longer waits at
+    // that point with zero speed for an additional late-hit window.
+    if (ball.t >= 1 && phase === "pitch") missPitch();
   }
 
   function updateDefenders(dt) {
@@ -1832,14 +1977,70 @@
     return GameRules.scoreForBall(ball, scene());
   }
 
+  function registerScoredBall() {
+    if (ball.comboCounted) return;
+    ball.comboCounted = true;
+    combo++;
+    maxCombo = Math.max(maxCombo, combo);
+    runStats.hits++;
+    if (ball.strengthIndex >= 3) runStats.hardHits++;
+    if (ball.strengthIndex === 4) runStats.barrelHits++;
+    if (ball.strengthIndex === 5) runStats.perfectHits++;
+    if (ball.trajectoryIndex >= 5) runStats.highHits++;
+    if (ball.luckyHit) {
+      runStats.luckyHits++;
+    }
+    const ultraMagic = ball.pitchStage >= 5
+      && ball.strengthIndex >= 4
+      && (ball.magicEffect || /MAGIC|VANISH|ILLUSION|HYPER/.test(ball.kind || ""));
+    if (ultraMagic) {
+      runStats.magicHits++;
+    }
+    lastHitStrength = ball.strengthIndex;
+    lastHitTrajectory = ball.trajectoryIndex;
+
+    const field = scene();
+    if (combo >= 3) {
+      const comboColor = combo >= 10 ? "#ffffff" : combo >= 7 ? "#ff9d4d" : colors.yellow;
+      addFeedback(`COMBO ${combo}`, field.batter.x + 14 * field.unit, field.ground - 43 * field.unit, comboColor, 10 + Math.min(4, combo * .22), .9);
+      burst(field.batter.x + 10 * field.unit, field.ground - 31 * field.unit, comboColor, 5 + Math.min(combo, 12), .48);
+    }
+  }
+
+  function clearBossDuel() {
+    if (!bossDuel.active || !ball?.bossLevel || ball.bossLevel !== bossDuel.level) return 0;
+    const bonus = bossDuel.bonus;
+    const level = bossDuel.level;
+    bossDuel.completed.add(level);
+    bossDuel.active = false;
+    bossDuel.pitchesLeft = 0;
+    const field = scene();
+    addFeedback(`DUEL BREAK +${bonus}`, field.pitcher.x, field.ground - 46 * field.unit, level === 3 ? "#ff6655" : colors.yellow, 13, 1.2);
+    burst(field.pitcher.x, field.ground - 35 * field.unit, level === 3 ? "#ff6655" : colors.yellow, 18 + level * 5, .9);
+    shake = Math.max(shake, 7 + level * 2);
+    return bonus;
+  }
+
+  function awardFairHit(basePoints) {
+    if (ball.scoreAwarded) return ball.awardedPoints || 0;
+    registerScoredBall();
+    const comboPoints = GameRules.scoreWithCombo(basePoints, combo);
+    const bossBonus = clearBossDuel();
+    const total = comboPoints + bossBonus;
+    score += total;
+    difficultyScore += GameRules.difficultyPointsForHit(basePoints);
+    ball.scoreAwarded = true;
+    ball.basePoints = basePoints;
+    ball.comboMultiplier = GameRules.comboMultiplier(combo);
+    ball.bossBonus = bossBonus;
+    ball.awardedPoints = total;
+    return total;
+  }
+
   function resolveHit(label = "HIT") {
     if (phase !== "flight") return;
     const alreadyAwarded = Boolean(ball.boundaryScoreAwarded);
-    const points = alreadyAwarded ? ball.boundaryPoints : scoreForBall();
-    if (!alreadyAwarded) {
-      score += points;
-      difficultyScore += GameRules.difficultyPointsForHit(points);
-    }
+    const points = alreadyAwarded ? ball.boundaryPoints : awardFairHit(scoreForBall());
     phase = "result";
     phaseTime = 0;
     lastOutcome = label;
@@ -1870,20 +2071,7 @@
     if (ball.boundaryScoreAwarded || !Number.isFinite(ball.edgeHeight)) return;
     const reward = edgeReward(ball.edgeHeight);
     ball.boundaryScoreAwarded = true;
-    ball.boundaryPoints = reward.points;
-    score += reward.points;
-    difficultyScore += GameRules.difficultyPointsForHit(reward.points);
-  }
-
-  function pointSegmentDistanceSquared(point, start, end) {
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const lengthSquared = dx * dx + dy * dy;
-    if (lengthSquared <= .0001) return (point.x - start.x) ** 2 + (point.y - start.y) ** 2;
-    const t = clamp(((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared, 0, 1);
-    const nearestX = start.x + dx * t;
-    const nearestY = start.y + dy * t;
-    return (point.x - nearestX) ** 2 + (point.y - nearestY) ** 2;
+    ball.boundaryPoints = awardFairHit(reward.points);
   }
 
   function predictedPitcherCatch() {
@@ -1907,12 +2095,14 @@
     const predicted = GameRules.advanceFlight(start, time);
     const depthDecay = -Math.log(.34);
     const depth = (ball.worldDepth || 0) + (ball.worldDepthV || 0) * (1 - Math.exp(-depthDecay * time)) / depthDecay;
+    if (Math.abs(depth) > 10) return null;
     const screenY = field.ground - Math.max(ball.r, toScreenZ(predicted.z, field)) + toScreenZ(depth, field) * .1;
     if (screenY < field.ground - 31 * field.unit || screenY > field.ground - 1.5 * field.unit) return null;
     return {
       x: catchX,
       y: screenY,
       gloveY: clamp(screenY, field.ground - 27 * field.unit, field.ground - 6 * field.unit),
+      depth,
       duration: clamp(time, .075, .24)
     };
   }
@@ -1975,9 +2165,11 @@
     ball.vx = 0;
     ball.vz = 0;
     ball.depthV = 0;
+    ball.depth = 0;
     ball.worldVx = 0;
     ball.worldVz = 0;
     ball.worldDepthV = 0;
+    ball.worldDepth = 0;
     ball.spinRate = 0;
     ball.spinTilt = 0;
     addImpact(glove.x, glove.y, {
@@ -2046,15 +2238,31 @@
   function updatePitcherCatching(dt) {
     if (!ball) return;
     const field = scene();
+    const previousBallScreen = {
+      x: ball.x,
+      y: field.ground - ball.z + ball.depth * .1,
+      depth: ball.depth || 0
+    };
     ball.spinPhase += ball.spinRate * dt;
     advanceBattedFlight(dt, false);
     const glove = pitcherCatchGloveWorld();
     recordBallTrail(ball.x, field.ground, ball.z, ball.r, "hit");
     const ballY = field.ground - ball.z + ball.depth * .1;
-    const gloveDistance = Math.hypot(ball.x - glove.x, ballY - glove.y);
+    const collisionScale = Math.max(1e-6, field.physicsScaleY);
+    const gloveDistance = Math.hypot(
+      (ball.x - glove.x) / collisionScale,
+      (ballY - glove.y) / collisionScale,
+      (ball.depth || 0) / collisionScale
+    );
     const catchDuration = pitcherCatchTarget?.duration || .16;
-    if (gloveDistance <= ball.r + 4.5 * field.unit) {
+    if (gloveDistance <= ball.baseR / collisionScale + 4.5) {
       completePitcherCatch();
+      return;
+    }
+    const currentBallScreen = { x: ball.x, y: ballY, depth: ball.depth || 0 };
+    const bodyContact = pitcherCollision(previousBallScreen, currentBallScreen);
+    if (bodyContact && bodyContact.kind !== "glove") {
+      resolvePitcherOut(bodyContact, previousBallScreen);
     } else if (phaseTime > catchDuration + .1) {
       // Prediction and flight use the same solver, but never teleport a ball
       // into the glove if an animation pose still fails to meet it.
@@ -2078,12 +2286,15 @@
       "head", "neck", "shoulder", "hip", "elbowL", "handL", "elbowR", "handR",
       "kneeL", "footL", "kneeR", "footR"
     ].map((joint) => [joint, map(joint)]));
-    const bodyRadius = ball.r + 4.2 * scale + .55 * field.unit;
-    const limbRadius = ball.r + 3.7 * scale + .4 * field.unit;
+    const collisionScale = Math.max(1e-6, field.physicsScaleY);
+    const toCollision = (point, depth = 0) => collisionPoint(point.x, point.y, depth, field);
+    const ballRadius = ball.baseR / collisionScale;
+    const bodyRadius = ballRadius + (4.2 * scale + .55 * field.unit) / collisionScale;
+    const limbRadius = ballRadius + (3.7 * scale + .4 * field.unit) / collisionScale;
     const colliders = [
       { kind: "body", start: joints.neck, end: joints.hip, radius: bodyRadius },
       { kind: "arm", start: joints.shoulder, end: joints.elbowL, radius: limbRadius },
-      { kind: "glove", start: joints.elbowL, end: joints.handL, radius: limbRadius + .8 * field.unit },
+      { kind: "glove", start: joints.elbowL, end: joints.handL, radius: limbRadius + .8 },
       { kind: "arm", start: joints.shoulder, end: joints.elbowR, radius: limbRadius },
       { kind: "arm", start: joints.elbowR, end: joints.handR, radius: limbRadius },
       { kind: "leg", start: joints.hip, end: joints.kneeL, radius: limbRadius },
@@ -2091,30 +2302,42 @@
       { kind: "leg", start: joints.hip, end: joints.kneeR, radius: limbRadius },
       { kind: "leg", start: joints.kneeR, end: joints.footR, radius: limbRadius }
     ];
-    const distance = Math.hypot(current.x - previous.x, current.y - previous.y);
-    const steps = clamp(Math.ceil(distance / Math.max(1.25, ball.r * .55)), 1, 80);
-    for (let step = 0; step <= steps; step++) {
-      const t = step / steps;
-      const point = { x: lerp(previous.x, current.x, t), y: lerp(previous.y, current.y, t) };
-      const headRadius = ball.r + 14 * scale + .55 * field.unit;
-      if ((point.x - joints.head.x) ** 2 + (point.y - joints.head.y) ** 2 <= headRadius ** 2) {
-        return { ...point, kind: "head", pitcherPose: rig };
-      }
-      const gloveRadius = ball.r + 10.2 * scale + .75 * field.unit;
-      if ((point.x - joints.handL.x) ** 2 + (point.y - joints.handL.y) ** 2 <= gloveRadius ** 2) {
-        return { ...point, kind: "glove", pitcherPose: rig };
-      }
-      for (const collider of colliders) {
-        if (pointSegmentDistanceSquared(point, collider.start, collider.end) <= collider.radius ** 2) {
-          return { ...point, kind: collider.kind, pitcherPose: rig };
-        }
-      }
+    const pointFrom = toCollision(previous, previous.depth || 0);
+    const pointTo = toCollision(current, current.depth || 0);
+    const testCollider = (kind, start, end, radius) => {
+      const virtualStart = toCollision(start);
+      const virtualEnd = toCollision(end);
+      const contact = GameRules.sweptPointSegmentContact(
+        pointFrom,
+        pointTo,
+        { start: virtualStart, end: virtualEnd },
+        { start: virtualStart, end: virtualEnd },
+        radius
+      );
+      if (!contact || contact.distance > radius) return null;
+      return {
+        x: lerp(previous.x, current.x, contact.sweep),
+        y: lerp(previous.y, current.y, contact.sweep),
+        depth: lerp(previous.depth || 0, current.depth || 0, contact.sweep),
+        kind,
+        pitcherPose: rig
+      };
+    };
+    const headRadius = ballRadius + (14 * scale + .55 * field.unit) / collisionScale;
+    const headHit = testCollider("head", joints.head, joints.head, headRadius);
+    if (headHit) return headHit;
+    const gloveRadius = ballRadius + (10.2 * scale + .75 * field.unit) / collisionScale;
+    const gloveHit = testCollider("glove", joints.handL, joints.handL, gloveRadius);
+    if (gloveHit) return gloveHit;
+    for (const collider of colliders) {
+      const hit = testCollider(collider.kind, collider.start, collider.end, collider.radius);
+      if (hit) return hit;
     }
     return null;
   }
 
   function resolvePitcherOut(contact, previous) {
-    if (phase !== "flight" || ball.caught) return;
+    if (!["flight", "pitcher-catching"].includes(phase) || ball.caught) return;
     const field = scene();
     const direction = Math.atan2(contact.y - previous.y, contact.x - previous.x);
     ball.caught = true;
@@ -2129,6 +2352,7 @@
     ball.grounded = false;
     pitcherReactionPose = contact.pitcherPose;
     pitcherReactionKind = gloveCatch ? "glove" : "body";
+    pitcherCatchTarget = null;
     pitchClock = -1;
     addImpact(contact.x, contact.y, {
       strengthIndex: 2,
@@ -2201,12 +2425,41 @@
     recordBallTrail(ball.x, field.ground, ball.z, ball.r, ball.grounded ? "ground" : "hit");
   }
 
+  function boundaryCrossingWithin(dt, field = scene()) {
+    if (!ball || ball.primaryEdgeCrossed || ball.worldVx <= 0) return null;
+    const edgeX = field.primaryRight - Math.max(2, ball.r * .35);
+    const targetWorldX = toWorldX(edgeX, field);
+    const state = ball.grounded
+      ? { x: ball.worldX, vx: ball.worldVx, dragRate: -Math.log(.075) }
+      : flightState();
+    const time = GameRules.timeToHorizontalPosition(state, targetWorldX, dt);
+    if (time === null) return null;
+    const floor = toWorldZ(ball.r, field);
+    const crossing = ball.grounded
+      ? { x: targetWorldX, z: floor }
+      : GameRules.advanceFlight(state, time);
+    // A bounce changes horizontal velocity. Let the following frame solve that
+    // rare crossing from the post-bounce state instead of extrapolating through
+    // the floor with the airborne equation.
+    if (crossing.z < floor - 1e-6) return null;
+    const depthDragRate = -Math.log(.34);
+    const depth = (ball.worldDepth || 0)
+      + (ball.worldDepthV || 0) * (1 - Math.exp(-depthDragRate * time)) / depthDragRate;
+    const screenY = clamp(
+      field.ground - toScreenZ(Math.max(floor, crossing.z), field) + toScreenZ(depth, field) * .1,
+      field.primaryY + 12,
+      field.ground - 5
+    );
+    return { time, x: edgeX, y: screenY };
+  }
+
   function updateBattedBall(dt) {
     const field = scene();
     const previousBallScreen = {
       x: ball.x,
       y: field.ground - ball.z + ball.depth * .1
     };
+    const boundaryCrossing = boundaryCrossingWithin(dt, field);
     const catchTarget = predictedPitcherCatch();
     if (catchTarget) {
       beginPitcherCatch(catchTarget);
@@ -2235,14 +2488,14 @@
     updateDefenders(dt);
     if (checkFielderPlay()) return;
     const primaryEdgeX = field.primaryRight - Math.max(2, ball.r * .35);
-    const crossedPrimaryEdge = ball.x >= primaryEdgeX;
-    const primaryEdgeY = clamp(field.ground - ball.z + ball.depth * .1, field.primaryY + 12, field.ground - 5);
+    const crossedPrimaryEdge = Boolean(boundaryCrossing) || ball.x >= primaryEdgeX;
+    const primaryEdgeY = boundaryCrossing?.y ?? clamp(field.ground - ball.z + ball.depth * .1, field.primaryY + 12, field.ground - 5);
     if (crossedPrimaryEdge && !ball.primaryEdgeCrossed) {
       ball.primaryEdgeCrossed = true;
       ball.edgeHeight = clamp((field.ground - primaryEdgeY) / Math.max(1, field.playHeight), 0, 1);
       const reward = edgeReward(ball.edgeHeight);
       awardBoundaryScore();
-      playBoundaryExitEffect(primaryEdgeY, reward, field.primaryRight - 1);
+      playBoundaryExitEffect(primaryEdgeY, { ...reward, points: ball.boundaryPoints }, field.primaryRight - 1);
       ball.edgeBurst = true;
     }
 
@@ -2256,8 +2509,33 @@
     if ((ball.grounded && Math.abs(ball.worldVx) < 28) || beyondVisibleDesktop || safelyExpired) resolveHit("HIT");
   }
 
+  function updateFoulBall(dt) {
+    if (!ball) return;
+    const field = scene();
+    ball.spinPhase += ball.spinRate * dt;
+    advanceBattedFlight(dt, false);
+    recordBallTrail(ball.x, field.ground, Math.max(ball.r, ball.z), ball.r, "hit");
+    if (!ball.grounded && phaseTime < 1.35) return;
+    phase = "waiting";
+    phaseTime = 0;
+    nextPitchDelay = .55;
+    ball = null;
+    resetSwing();
+  }
+
   function missPitch() {
     strikes++;
+    combo = 0;
+    if (bossDuel.active) {
+      bossDuel.pitchesLeft--;
+      if (bossDuel.pitchesLeft <= 0) {
+        const level = bossDuel.level;
+        bossDuel.completed.add(level);
+        bossDuel.active = false;
+        const field = scene();
+        addFeedback("DUEL END", field.pitcher.x, field.ground - 42 * field.unit, colors.red, 11, .9);
+      }
+    }
     phase = "return";
     phaseTime = 0;
     lastOutcome = "STRIKE";
@@ -2370,6 +2648,7 @@
   function endGame(reason) {
     if (phase === "gameover") return;
     const unlockedTier = savePersonalBest();
+    finalBattingStyle = GameRules.battingStyle(runStats);
     phase = "gameover";
     phaseTime = 0;
     lastOutcome = reason;
@@ -2378,10 +2657,13 @@
     const finalTier = batTierForScore(score);
     finalRankOutput.textContent = finalTier.name;
     finalRankOutput.style.setProperty("--rank-color", `rgb(${finalTier.tip.join(",")})`);
+    battingStyleOutput.textContent = finalBattingStyle;
+    runSummaryOutput.textContent = `MAX COMBO ${maxCombo} · HIT ${runStats.hits} · FOUL ${runStats.fouls}`;
     personalBestOutput.textContent = `BEST ${personalBest.toLocaleString()}`;
-    if (unlockedTier) {
-      batUnlockNotice.textContent = `${unlockedTier.name} 배트 해금`;
-      batUnlockNotice.style.setProperty("--unlock-color", `rgb(${unlockedTier.tip.join(",")})`);
+    const unlockMessages = [unlockedTier ? `${unlockedTier.name} 배트 해금` : ""].filter(Boolean);
+    if (unlockMessages.length) {
+      batUnlockNotice.textContent = unlockMessages.join(" · ");
+      batUnlockNotice.style.setProperty("--unlock-color", unlockedTier ? `rgb(${unlockedTier.tip.join(",")})` : colors.yellow);
       batUnlockNotice.hidden = false;
     } else {
       batUnlockNotice.hidden = true;
@@ -2471,7 +2753,8 @@
     updateBatControl(dt);
     updateEffects(dt);
 
-    if (phase === "waiting" && phaseTime >= nextPitchDelay) preparePitch();
+    if (phase === "waiting" && phaseTime >= nextPitchDelay && !beginPendingBossDuel()) preparePitch();
+    if (phase === "boss-intro" && phaseTime >= .92) preparePitch();
     if (phase === "windup" && pitchClock >= 1.28) {
       phase = "pitch";
       phaseTime = 0;
@@ -2480,6 +2763,7 @@
     if (phase === "return") updateReturnCycle(dt);
     if (phase === "transfer") updatePitcherTransfer();
     if (phase === "flight") updateBattedBall(dt);
+    if (phase === "foul") updateFoulBall(dt);
     if (phase === "pitcher-catching") updatePitcherCatching(dt);
     if (phase === "pitcher-out") updatePitcherOut(dt);
     if (phase === "pitcher-out" && phaseTime >= (pitcherCollisionPreview ? 1.25 : .9)) endGame("PITCHER OUT");
@@ -2494,6 +2778,9 @@
   }
 
   function pitcherAnimation() {
+    if (phase === "boss-intro") {
+      return { clip: "pitcherBossSet", time: stepTime(phaseTime) };
+    }
     if (phase === "pitcher-catching") {
       return { clip: "pitcherFieldReady", time: 0 };
     }
@@ -2510,7 +2797,7 @@
         time: stepTime(clamp(catcherTime - PITCHER_RECEIVE_START, 0, window.StickMotion.clips.pitcherReceive.duration))
       };
     }
-    if (["return", "flight", "result"].includes(phase) && pitchClock < 0) {
+    if (["return", "flight", "foul", "result"].includes(phase) && pitchClock < 0) {
       return { clip: "pitcherFieldReady", time: stepTime(performance.now() / 1000) };
     }
     if (pitchClock < 0) return { clip: "pitcherSet", time: stepTime(performance.now() / 1000) };
@@ -2646,6 +2933,18 @@
       ctx.beginPath(); ctx.moveTo(barrel.x, barrel.y); ctx.lineTo(bat.x2, bat.y2); ctx.stroke();
       ctx.restore();
     }
+    if (combo >= 3) {
+      const comboStrength = clamp((combo - 2) / 8, .12, 1);
+      const comboColor = combo >= 10 ? "#ffffff" : combo >= 7 ? "#ff8d3f" : "#f1cf57";
+      ctx.save();
+      ctx.globalAlpha = .08 + comboStrength * .16;
+      ctx.strokeStyle = comboColor;
+      ctx.shadowColor = comboColor;
+      ctx.shadowBlur = (3 + comboStrength * 7) * field.unit;
+      ctx.lineWidth = bat.width + (1.8 + comboStrength * 2.4) * field.unit;
+      ctx.beginPath(); ctx.moveTo(barrel.x, barrel.y); ctx.lineTo(bat.x2, bat.y2); ctx.stroke();
+      ctx.restore();
+    }
     ctx.strokeStyle = rim;
     ctx.lineWidth = bat.width + 1.6 * field.unit;
     ctx.beginPath(); ctx.moveTo(bat.x1, bat.y1); ctx.lineTo(bat.x2, bat.y2); ctx.stroke();
@@ -2749,6 +3048,7 @@
     if (!["forward", "impact", "follow"].includes(swing.phase)) return;
     const field = scene();
     const tier = activeBatTier();
+    const comboTrailBoost = 1 + clamp((combo - 2) / 8, 0, 1) * .55;
     const frames = batContactTrail
       .filter((frame) => frame.age < .25 && frame.speed > 105)
       .map((frame) => ({ ...frame.bat, age: frame.age, speed: frame.speed }));
@@ -2785,7 +3085,7 @@
 
       // A translucent swept surface reveals the full barrel path, while the
       // brighter outer edge makes the direction legible at stick-figure scale.
-      ctx.globalAlpha = ageFade * lerp(.045, .19, speedFactor) * lerp(.55, 1, foreshorten) * depthWeight;
+      ctx.globalAlpha = clamp(ageFade * lerp(.045, .19, speedFactor) * lerp(.55, 1, foreshorten) * depthWeight * comboTrailBoost, 0, .34);
       ctx.fillStyle = batColor(tier.middle, to.depth < -.18 ? -.45 : .35);
       ctx.beginPath();
       ctx.moveTo(fromInner.x, fromInner.y);
@@ -2795,7 +3095,7 @@
       ctx.closePath();
       ctx.fill();
 
-      ctx.globalAlpha = ageFade * lerp(.18, .56, speedFactor) * depthWeight * lerp(.6, 1, foreshorten);
+      ctx.globalAlpha = clamp(ageFade * lerp(.18, .56, speedFactor) * depthWeight * lerp(.6, 1, foreshorten) * comboTrailBoost, 0, .82);
       ctx.strokeStyle = batColor(tier.shine, .2);
       ctx.lineWidth = (.8 + speedFactor * 2.8) * field.unit * perspective * lerp(.56, 1, foreshorten);
       ctx.shadowColor = batColor(tier.tip, .18);
@@ -2944,12 +3244,14 @@
         }));
 
       if (trail.length) {
+        const comboGlow = ball?.hit ? clamp((combo - 2) / 8, 0, 1) : 0;
+        const comboColor = combo >= 10 ? "#ffffff" : combo >= 7 ? "#ff8d3f" : colors.yellow;
         trail.push({ x: shown.x, screenY, r: shown.r, fade: 1, speed: trail[trail.length - 1].speed });
         ctx.save();
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        ctx.shadowColor = ball?.luckyHit ? "#8dff9c" : colors.cream;
-        ctx.shadowBlur = shown.r * .55;
+        ctx.shadowColor = ball?.luckyHit ? "#8dff9c" : comboGlow ? comboColor : colors.cream;
+        ctx.shadowBlur = shown.r * (.55 + comboGlow * 1.8);
 
         // Draw a tapered ribbon one curved segment at a time. Age controls
         // opacity while speed controls thickness, so a bounce naturally loses
@@ -2959,12 +3261,12 @@
           const to = trail[index];
           const progress = index / Math.max(1, trail.length - 1);
           const speedFactor = clamp(((to.speed || 0) - 65) / 720, 0, 1);
-          const alpha = from.fade * lerp(.025, .2, progress) * lerp(.5, 1, speedFactor);
+          const alpha = from.fade * lerp(.025, .2, progress) * lerp(.5, 1, speedFactor) * (1 + comboGlow * .45);
           if (alpha < .008) continue;
           const midX = (from.x + to.x) * .5;
           const midY = (from.screenY + to.screenY) * .5;
           ctx.globalAlpha = alpha * visibility;
-          ctx.strokeStyle = ball?.luckyHit ? (index % 2 ? "#dfff72" : "#75ff9d") : colors.cream;
+          ctx.strokeStyle = ball?.luckyHit ? (index % 2 ? "#dfff72" : "#75ff9d") : comboGlow ? comboColor : colors.cream;
           ctx.lineWidth = Math.max(.6, lerp(from.r * .22, to.r * 1.05, progress));
           ctx.beginPath();
           ctx.moveTo(from.x, from.screenY);

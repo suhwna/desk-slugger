@@ -52,6 +52,26 @@
     verticalBonus: .32,
     backspin: .92
   });
+  const COMBO_STEPS = Object.freeze([
+    { min: 0, multiplier: 1 },
+    { min: 3, multiplier: 1.1 },
+    { min: 5, multiplier: 1.2 },
+    { min: 7, multiplier: 1.35 },
+    { min: 10, multiplier: 1.5 }
+  ].map(Object.freeze));
+  const BOSS_DUELS = Object.freeze([
+    { level: 1, min: 3000, bonus: 300 },
+    { level: 2, min: 5000, bonus: 500 },
+    { level: 3, min: 10000, bonus: 1000 }
+  ].map(Object.freeze));
+  const BATTING_STYLES = Object.freeze({
+    BALANCED: "BALANCED",
+    POWER_HITTER: "POWER HITTER",
+    LAUNCHER: "LAUNCHER",
+    CONTACT_MASTER: "CONTACT MASTER",
+    SURVIVOR: "SURVIVOR",
+    LUCKY_SLUGGER: "LUCKY SLUGGER"
+  });
 
   function compareVersions(left, right) {
     const a = String(left).split(".").map((part) => Number(part) || 0);
@@ -107,6 +127,221 @@
   function isLuckyHit(randomValue) {
     const roll = Number(randomValue);
     return Number.isFinite(roll) && roll >= 0 && roll < LUCKY_HIT_CHANCE;
+  }
+
+  function comboMultiplier(combo) {
+    const count = Math.max(0, Math.floor(Number(combo) || 0));
+    for (let index = COMBO_STEPS.length - 1; index >= 0; index--) {
+      if (count >= COMBO_STEPS[index].min) return COMBO_STEPS[index].multiplier;
+    }
+    return 1;
+  }
+
+  function scoreWithCombo(points, combo) {
+    const base = Math.max(0, Number(points) || 0);
+    return Math.round(base * comboMultiplier(combo) / 100) * 100;
+  }
+
+  function contactEnergy(contact = {}) {
+    const tipSpeed = Math.max(0, Number(contact.tipSpeed) || 0);
+    const quality = Math.max(0, Math.min(1, Number(contact.quality) || 0));
+    const center = Math.max(0, Math.min(1, Number(contact.center) || 0));
+    const sweet = Math.max(0, Math.min(1, Number(contact.sweet) || 0));
+    const contactT = Math.max(0, Math.min(1, Number(contact.contactT) || 0));
+    const batPower = Math.max(0, Number(contact.batPower) || 0);
+    const leverT = Math.max(0, Math.min(1, (contactT - .08) / .78));
+    const leverSmooth = leverT * leverT * (3 - 2 * leverT);
+    const lever = .34 + leverSmooth * .66;
+    const accuracy = center * .56 + sweet * .44;
+    // The tip velocity is already the player's measured swing speed. Treat the
+    // contact point and accuracy as energy-transfer modifiers instead of
+    // multiplying the full lever penalty into that speed a second time. This
+    // preserves weak handle/mishit contact without turning an ordinary solid
+    // swing into a dead ball.
+    const leverFactor = .78 + lever * .22;
+    const accuracyFactor = .84 + Math.pow(accuracy, .72) * .16;
+    const normalizedAccuracy = Math.min(1, accuracy / .65);
+    const accuracySmooth = normalizedAccuracy * normalizedAccuracy * (3 - 2 * normalizedAccuracy);
+    const mishitFactor = .62 + accuracySmooth * .38;
+    const contactSpeed = tipSpeed * lever;
+    const rawPower = (tipSpeed / 620) * (.74 + quality * .72) * (1 + batPower)
+      * leverFactor * accuracyFactor * mishitFactor;
+    const contactPointCeiling = .82 + lever * .18;
+    return Object.freeze({
+      power: Math.max(.38, Math.min(contactPointCeiling, rawPower)),
+      contactSpeed,
+      lever,
+      accuracy
+    });
+  }
+
+  function samplePitchPath(pitch = {}, elapsed = 0) {
+    const duration = Math.max(1e-6, Number(pitch.duration) || 1);
+    const u = Math.max(0, Math.min(1, (Number(elapsed) || 0) / duration));
+    const acceleration = Math.max(0, Math.min(1, Number(pitch.acceleration) || 0));
+    const spacing = u * (1 - acceleration) + u * u * acceleration;
+    const spacingDerivative = 1 - acceleration + 2 * acceleration * u;
+    const curveEnvelope = Math.sin(u * Math.PI);
+    const curveDerivative = Math.cos(u * Math.PI) * Math.PI;
+    const lateShape = 4 * u * u * u * (1 - u);
+    const lateDerivative = 12 * u * u - 16 * u * u * u;
+    const wobbleCycles = Math.max(0, Number(pitch.wobbleCycles) || 0);
+    const wobblePhase = u * Math.PI * wobbleCycles;
+    const wobblePhaseDerivative = Math.PI * wobbleCycles;
+    const wobble = Number(pitch.wobble) || 0;
+    const depthWobble = Number(pitch.depthWobble) || 0;
+    const wobbleValue = Math.sin(wobblePhase) * wobble * curveEnvelope;
+    const wobbleDerivative = wobble * (
+      Math.cos(wobblePhase) * wobblePhaseDerivative * curveEnvelope
+      + Math.sin(wobblePhase) * curveDerivative
+    );
+    const depthWave = Math.cos(wobblePhase * .86) * depthWobble * curveEnvelope;
+    const depthWaveDerivative = depthWobble * (
+      -Math.sin(wobblePhase * .86) * wobblePhaseDerivative * .86 * curveEnvelope
+      + Math.cos(wobblePhase * .86) * curveDerivative
+    );
+    const startX = Number(pitch.startX) || 0;
+    const startY = Number(pitch.startY) || 0;
+    const targetX = Number(pitch.targetX) || 0;
+    const targetY = Number(pitch.targetY) || 0;
+    const curve = Number(pitch.curve) || 0;
+    const lateBreak = Number(pitch.lateBreak) || 0;
+    const pitchDepth = Number(pitch.pitchDepth) || 0;
+    return Object.freeze({
+      u,
+      x: startX + (targetX - startX) * spacing,
+      y: startY + (targetY - startY) * spacing + curveEnvelope * curve + lateShape * lateBreak + wobbleValue,
+      depth: pitchDepth * u + depthWave,
+      vx: ((targetX - startX) * spacingDerivative) / duration,
+      vy: ((targetY - startY) * spacingDerivative + curveDerivative * curve + lateDerivative * lateBreak + wobbleDerivative) / duration,
+      depthV: (pitchDepth + depthWaveDerivative) / duration
+    });
+  }
+
+  function closestPointOnSegment3d(point, start, end) {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const dz = (end.z || 0) - (start.z || 0);
+    const lengthSquared = dx * dx + dy * dy + dz * dz;
+    const t = lengthSquared > 1e-12
+      ? Math.max(0, Math.min(1, (
+        (point.x - start.x) * dx
+        + (point.y - start.y) * dy
+        + ((point.z || 0) - (start.z || 0)) * dz
+      ) / lengthSquared))
+      : 0;
+    const x = start.x + dx * t;
+    const y = start.y + dy * t;
+    const z = (start.z || 0) + dz * t;
+    return Object.freeze({
+      t, x, y, z,
+      distance: Math.hypot(point.x - x, point.y - y, (point.z || 0) - z)
+    });
+  }
+
+  function sweptPointSegmentContact(pointFrom, pointTo, segmentFrom, segmentTo, radius = 0) {
+    const safeRadius = Math.max(.001, Number(radius) || 0);
+    const pointTravel = Math.hypot(
+      pointTo.x - pointFrom.x,
+      pointTo.y - pointFrom.y,
+      (pointTo.z || 0) - (pointFrom.z || 0)
+    );
+    const startTravel = Math.hypot(
+      segmentTo.start.x - segmentFrom.start.x,
+      segmentTo.start.y - segmentFrom.start.y,
+      (segmentTo.start.z || 0) - (segmentFrom.start.z || 0)
+    );
+    const endTravel = Math.hypot(
+      segmentTo.end.x - segmentFrom.end.x,
+      segmentTo.end.y - segmentFrom.end.y,
+      (segmentTo.end.z || 0) - (segmentFrom.end.z || 0)
+    );
+    const steps = Math.max(2, Math.min(160, Math.ceil((pointTravel + Math.max(startTravel, endTravel)) / (safeRadius * .28))));
+    const sampleAt = (sweep) => {
+      const mix = (left, right, key) => (Number(left[key]) || 0) + ((Number(right[key]) || 0) - (Number(left[key]) || 0)) * sweep;
+      const point = {
+        x: mix(pointFrom, pointTo, "x"),
+        y: mix(pointFrom, pointTo, "y"),
+        z: mix(pointFrom, pointTo, "z")
+      };
+      const start = {
+        x: mix(segmentFrom.start, segmentTo.start, "x"),
+        y: mix(segmentFrom.start, segmentTo.start, "y"),
+        z: mix(segmentFrom.start, segmentTo.start, "z")
+      };
+      const end = {
+        x: mix(segmentFrom.end, segmentTo.end, "x"),
+        y: mix(segmentFrom.end, segmentTo.end, "y"),
+        z: mix(segmentFrom.end, segmentTo.end, "z")
+      };
+      const closest = closestPointOnSegment3d(point, start, end);
+      return { ...closest, sweep, point, start, end };
+    };
+    let best = null;
+    for (let index = 0; index <= steps; index++) {
+      const sweep = index / steps;
+      const sample = sampleAt(sweep);
+      if (!best || sample.distance < best.distance) best = sample;
+      if (sample.distance > safeRadius) continue;
+      if (index === 0) return Object.freeze(sample);
+      let low = (index - 1) / steps;
+      let high = sweep;
+      for (let iteration = 0; iteration < 14; iteration++) {
+        const middle = (low + high) * .5;
+        if (sampleAt(middle).distance <= safeRadius) high = middle;
+        else low = middle;
+      }
+      return Object.freeze(sampleAt(high));
+    }
+    return best ? Object.freeze(best) : null;
+  }
+
+  function timeToHorizontalPosition(state = {}, targetX, maxSeconds = Infinity) {
+    const x = Number(state.x) || 0;
+    const vx = Number(state.vx) || 0;
+    const target = Number(targetX) || 0;
+    const delta = target - x;
+    if (Math.abs(delta) < 1e-9) return 0;
+    if (vx === 0 || Math.sign(delta) !== Math.sign(vx)) return null;
+    const dragRate = Math.max(1e-9, Number(state.dragRate) || FLIGHT_PHYSICS.airDrag);
+    const remaining = 1 - delta * dragRate / vx;
+    if (remaining <= 0 || remaining > 1) return null;
+    const time = -Math.log(remaining) / dragRate;
+    return time <= Math.max(0, Number(maxSeconds)) ? time : null;
+  }
+
+  function isFoulContact(contact = {}) {
+    if (contact.luckyHit) return false;
+    const quality = Math.max(0, Number(contact.quality) || 0);
+    const power = Math.max(0, Number(contact.power) || 0);
+    const center = Math.max(0, Number(contact.center) || 0);
+    const sweet = Math.max(0, Number(contact.sweet) || 0);
+    const direction = Math.max(0, Number(contact.direction) || 0);
+    const poorCenter = center < .22;
+    const poorSweetSpot = sweet < .23;
+    const glancingDirection = direction < .11;
+    const mishitIndicators = Number(poorCenter) + Number(poorSweetSpot) + Number(glancingDirection);
+    return quality < .52 && power < .62 && mishitIndicators >= 2;
+  }
+
+  function nextBossDuel(difficultyScore, completedLevels = []) {
+    const score = Math.max(0, Number(difficultyScore) || 0);
+    const completed = new Set(Array.from(completedLevels || [], Number));
+    return BOSS_DUELS.find((duel) => score >= duel.min && !completed.has(duel.level)) || null;
+  }
+
+  function battingStyle(stats = {}) {
+    const hits = Math.max(0, Number(stats.hits) || 0);
+    const contacts = Math.max(hits, Number(stats.contacts) || 0, 1);
+    const ratio = (value, total = hits || 1) => Math.max(0, Number(value) || 0) / Math.max(1, total);
+    if ((Number(stats.luckyHits) || 0) > 0) return BATTING_STYLES.LUCKY_SLUGGER;
+    if ((Number(stats.twoStrikeFouls) || 0) >= 3) return BATTING_STYLES.SURVIVOR;
+    if (hits >= 3 && ratio((Number(stats.perfectHits) || 0) + (Number(stats.barrelHits) || 0), contacts) >= .5) {
+      return BATTING_STYLES.CONTACT_MASTER;
+    }
+    if (hits >= 3 && ratio(stats.highHits) >= .55) return BATTING_STYLES.LAUNCHER;
+    if (hits >= 3 && ratio(stats.hardHits) >= .55) return BATTING_STYLES.POWER_HITTER;
+    return BATTING_STYLES.BALANCED;
   }
 
   function advanceFlight(state, duration) {
@@ -185,6 +420,9 @@
     LUCKY_HIT_CHANCE,
     LUCKY_LAUNCH_DEGREES,
     LUCKY_HIT_PROFILE,
+    COMBO_STEPS,
+    BOSS_DUELS,
+    BATTING_STYLES,
     compareVersions,
     edgeReward,
     scoreForBall,
@@ -192,6 +430,16 @@
     difficultyPointsForHit,
     pitchMomentumBonus,
     isLuckyHit,
+    comboMultiplier,
+    scoreWithCombo,
+    contactEnergy,
+    samplePitchPath,
+    closestPointOnSegment3d,
+    sweptPointSegmentContact,
+    timeToHorizontalPosition,
+    isFoulContact,
+    nextBossDuel,
+    battingStyle,
     advanceFlight,
     predictFloorContact,
     batTierIndexForScore

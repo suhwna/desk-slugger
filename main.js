@@ -50,7 +50,7 @@ function primaryDesktopMetrics() {
 function resultCardBounds() {
   const { primaryWorkArea: workArea } = primaryDesktopMetrics();
   const width = 304;
-  const height = 420;
+  const height = 520;
   return {
     x: Math.round(workArea.x + (workArea.width - width) / 2),
     y: Math.round(workArea.y + (workArea.height - height) / 2),
@@ -448,11 +448,13 @@ ipcMain.handle("ranking-submit", async (_event, payload) => {
   const nickname = String(payload?.nickname || "").trim();
   const score = Number(payload?.score);
   const sessionToken = String(payload?.sessionToken || "");
+  const style = String(payload?.style || GameRules.BATTING_STYLES.BALANCED);
   if (!/^[\p{L}\p{N}_ -]{1,12}$/u.test(nickname)) throw new Error("닉네임은 1~12자로 입력해 주세요.");
   if (!Number.isInteger(score) || score < 0 || score > 1000000 || score % 100 !== 0) throw new Error("유효하지 않은 점수입니다.");
   if (!/^[a-f0-9]{48}$/i.test(sessionToken)) throw new Error("게임 인증 세션이 없습니다. 다시 플레이해 주세요.");
+  if (!Object.values(GameRules.BATTING_STYLES).includes(style)) throw new Error("유효하지 않은 타격 스타일입니다.");
   try {
-    return await rankingRequest("/scores", { method: "POST", body: JSON.stringify({ nickname, score, sessionToken }) });
+    return await rankingRequest("/scores", { method: "POST", body: JSON.stringify({ nickname, score, sessionToken, style }) });
   } catch (error) {
     if (error?.payload?.rank) return { ok: false, qualified: false, rank: error.payload.rank };
     throw error;

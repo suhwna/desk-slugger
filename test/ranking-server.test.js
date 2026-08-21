@@ -59,15 +59,19 @@ test("ranking submission requires one server-issued, plausible game session", { 
     assert.equal(premature.status, 422);
 
     await new Promise((resolve) => setTimeout(resolve, 3050));
-    const accepted = await request("/scores", { nickname: "tester", score: 100, sessionToken });
+    const accepted = await request("/scores", { nickname: "tester", score: 100, sessionToken, style: "CONTACT MASTER" });
     assert.equal(accepted.status, 201);
     assert.equal((await accepted.json()).ok, true);
 
-    const retry = await request("/scores", { nickname: "tester", score: 100, sessionToken });
+    const retry = await request("/scores", { nickname: "tester", score: 100, sessionToken, style: "CONTACT MASTER" });
     assert.equal(retry.status, 200);
     assert.equal((await retry.json()).ok, true);
 
-    const replay = await request("/scores", { nickname: "tester", score: 200, sessionToken });
+    const ranking = await fetch(`http://127.0.0.1:${port}/ranking`, { headers });
+    assert.equal(ranking.status, 200);
+    assert.equal((await ranking.json()).ranking[0].style, "CONTACT MASTER");
+
+    const replay = await request("/scores", { nickname: "tester", score: 200, sessionToken, style: "POWER HITTER" });
     assert.equal(replay.status, 409);
   } finally {
     if (child.exitCode === null) {

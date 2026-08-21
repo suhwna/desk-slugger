@@ -5,6 +5,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
+const GameRules = require("./game-rules.js");
 let config = {};
 try {
   config = require("./ranking-config.json");
@@ -35,10 +36,15 @@ database.exec(`
   );
   CREATE INDEX IF NOT EXISTS scores_rank_idx ON scores(score DESC, created_at ASC);
 `);
+const scoreColumns = database.prepare("PRAGMA table_info(scores)").all();
+if (!scoreColumns.some((column) => column.name === "style")) {
+  database.exec("ALTER TABLE scores ADD COLUMN style TEXT NOT NULL DEFAULT 'BALANCED'");
+}
 
-const insertScore = database.prepare("INSERT INTO scores (nickname, score, client_ip) VALUES (?, ?, ?)");
-const topScores = database.prepare("SELECT id, nickname, score, created_at AS savedAt FROM scores ORDER BY score DESC, created_at ASC LIMIT ?");
+const insertScore = database.prepare("INSERT INTO scores (nickname, score, style, client_ip) VALUES (?, ?, ?, ?)");
+const topScores = database.prepare("SELECT id, nickname, score, style, created_at AS savedAt FROM scores ORDER BY score DESC, created_at ASC LIMIT ?");
 const prospectiveRank = database.prepare("SELECT COUNT(*) + 1 AS rank FROM scores WHERE score >= ?");
+const validStyles = new Set(Object.values(GameRules.BATTING_STYLES));
 
 function json(response, status, payload) {
   const body = JSON.stringify(payload);
@@ -149,18 +155,20 @@ const server = http.createServer(async (request, response) => {
       const nickname = String(payload.nickname || "").trim();
       const score = Number(payload.score);
       const sessionToken = String(payload.sessionToken || "");
+      const style = String(payload.style || GameRules.BATTING_STYLES.BALANCED);
       if (!/^[\p{L}\p{N}_ -]{1,12}$/u.test(nickname)) return json(response, 400, { error: "invalid nickname" });
       if (!Number.isInteger(score) || score < 0 || score > 1000000 || score % 100 !== 0) return json(response, 400, { error: "invalid score" });
       if (!/^[a-f0-9]{48}$/i.test(sessionToken)) return json(response, 401, { error: "invalid game session" });
+      if (!validStyles.has(style)) return json(response, 400, { error: "invalid batting style" });
       const session = gameSessions.get(sessionToken);
       if (!session || session.ip !== ip) return json(response, 401, { error: "expired game session" });
       if (session.completed) {
-        if (session.nickname !== nickname || session.score !== score) return json(response, 409, { error: "game session already used" });
+        if (session.nickname !== nickname || session.score !== score || session.style !== style) return json(response, 409, { error: "game session already used" });
         return json(response, session.result.ok ? 200 : 409, session.result);
       }
       const now = Date.now();
       const elapsedMs = now - session.startedAt;
-      const maxPlausibleScore = Math.max(3000, (Math.floor(elapsedMs / 1500) + 1) * 3000);
+      const maxPlausibleScore = Math.max(6000, (Math.floor(elapsedMs / 1500) + 1) * 6000);
       if (elapsedMs < 3000 || score > maxPlausibleScore) return json(response, 422, { error: "implausible game result" });
       if (now - (recentRequests.get(ip) || 0) < 2000) return json(response, 429, { error: "too fast" });
       recentRequests.set(ip, now);
@@ -170,14 +178,16 @@ const server = http.createServer(async (request, response) => {
         session.completedAt = now;
         session.nickname = nickname;
         session.score = score;
+        session.style = style;
         session.result = { ok: false, qualified: false, rank };
         return json(response, 409, { error: "not top 10", ...session.result });
       }
-      const inserted = insertScore.run(nickname, score, ip);
+      const inserted = insertScore.run(nickname, score, style, ip);
       session.completed = true;
       session.completedAt = now;
       session.nickname = nickname;
       session.score = score;
+      session.style = style;
       session.result = { ok: true, qualified: true, rank, entryId: Number(inserted.lastInsertRowid), ranking: topScores.all(10) };
       return json(response, 201, session.result);
     } catch {

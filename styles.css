@@ -8,11 +8,14 @@ canvas { position:fixed;inset:0;display:block;width:100%;height:100%;background:
 .game-over-reason { display:block;margin:0 0 7px;color:#9a9a9e;font-size:10px;font-weight:600;letter-spacing:.08em; }
 .score-label { display:none; }
 .game-over-card output { display:block;margin:0 0 5px;color:#fff;font-size:34px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums; }
-.final-rank { display:block;margin:0 0 9px;color:var(--rank-color,#aaa);font-size:10px;font-weight:800;line-height:14px;letter-spacing:.12em; }
-.personal-best { display:block;margin:-4px 0 9px;color:#8f8f94;font-size:9px;font-weight:600;line-height:13px;letter-spacing:.08em;font-variant-numeric:tabular-nums; }
+.final-rank { display:block;margin:0 0 2px;color:var(--rank-color,#aaa);font-size:10px;font-weight:800;line-height:14px;letter-spacing:.12em; }
+.batting-style { display:block;margin:0 0 2px;color:#f1cf57;font-size:9px;font-weight:800;line-height:13px;letter-spacing:.09em; }
+.run-summary { display:block;margin:0 0 7px;color:#77777c;font-size:8px;font-weight:600;line-height:12px;letter-spacing:.04em;font-variant-numeric:tabular-nums; }
+.personal-best { display:block;margin:0 0 9px;color:#8f8f94;font-size:9px;font-weight:600;line-height:13px;letter-spacing:.08em;font-variant-numeric:tabular-nums; }
 .bat-unlock-notice { display:block;margin:-3px 0 9px;color:var(--unlock-color,#f1cf57);font-size:10px;font-weight:800;line-height:14px;letter-spacing:.04em; }
 .ranking-only output { display:none; }
 .ranking-only .final-rank { display:none; }
+.ranking-only .batting-style,.ranking-only .run-summary { display:none; }
 .ranking-only .personal-best { margin:0 0 10px; }
 .ranking-status { min-height:16px;margin:0 0 10px;color:#b7b7ba;font-size:11px;font-weight:500;line-height:16px; }
 .ranking-status.success { color:#7fd58a; }
@@ -24,9 +27,11 @@ canvas { position:fixed;inset:0;display:block;width:100%;height:100%;background:
 .ranking-form button,.restart-button { height:34px;border:0;border-radius:5px;font:600 11px/1 system-ui,sans-serif;cursor:pointer; }
 .ranking-form button { color:#171719;background:#f1f1f1; }
 .ranking-list { display:grid;gap:0;margin:0 0 10px;padding:0;list-style:none;text-align:left; }
-.ranking-list li { display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;height:23px;padding:0 5px;border-bottom:1px solid #2e2e30;color:#b7b7ba;font-size:10px;font-weight:500;font-variant-numeric:tabular-nums; }
+.ranking-list li { display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;height:24px;padding:0 5px;border-bottom:1px solid #2e2e30;color:#b7b7ba;font-size:10px;font-weight:500;font-variant-numeric:tabular-nums; }
 .ranking-list .rank-number { color:#737378;font-size:9px; }
-.ranking-list .rank-name { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.ranking-list .rank-name { display:flex;min-width:0;flex-direction:column;overflow:hidden;line-height:11px;white-space:nowrap; }
+.ranking-list .rank-name>span { overflow:hidden;text-overflow:ellipsis; }
+.ranking-list .rank-style { overflow:hidden;color:#77777c;font-size:7px;font-weight:700;line-height:8px;letter-spacing:.04em;text-overflow:ellipsis; }
 .ranking-list .rank-score { color:#ededee;font-weight:600; }
 .ranking-list li:nth-child(1) .rank-number { color:#f1cf57; }
 .ranking-list li:nth-child(2) .rank-number { color:#c7d0d8; }
@@ -45,6 +50,8 @@ canvas { position:fixed;inset:0;display:block;width:100%;height:100%;background:
   .game-over-reason { color:#727276; }
   .game-over-card output { color:#111113; }
   .personal-best { color:#77777b; }
+  .batting-style { color:#8a6800; }
+  .run-summary,.ranking-list .rank-style { color:#8a8a8e; }
   .ranking-status { color:#626266; }
   .ranking-form input { color:#171719;border-color:#c9c9cc;background:#fff; }
   .ranking-form input::placeholder { color:#99999d; }
