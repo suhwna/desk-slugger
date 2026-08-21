@@ -29,3 +29,11 @@ test("prestige and combo auras illuminate the complete bat silhouette", () => {
   assert.match(prestigeAura, wholeBatStroke);
   assert.match(comboAura, wholeBatStroke);
 });
+
+test("a foul immediately breaks the current hit combo", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "renderer.js"), "utf8");
+  const foulStart = source.indexOf("function beginFoulBall");
+  const swingStart = source.indexOf("function checkSwing", foulStart);
+  const foulHandler = source.slice(foulStart, swingStart);
+  assert.match(foulHandler, /runStats\.fouls\+\+;[\s\S]*?combo = 0;[\s\S]*?ball\.hit = true;/);
+});

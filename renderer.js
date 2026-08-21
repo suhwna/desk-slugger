@@ -1597,6 +1597,10 @@
     if (addedStrike) strikes++;
     runStats.fouls++;
     if (wasTwoStrikes) runStats.twoStrikeFouls++;
+    // A combo represents consecutive fair hits. Even with two strikes, a foul
+    // keeps the at-bat alive but immediately breaks the hit streak and its bat
+    // aura. maxCombo remains the best streak achieved during this run.
+    combo = 0;
     ball.hit = true;
     ball.foul = true;
     ball.contactX = impactX;
