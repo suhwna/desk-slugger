@@ -2551,6 +2551,10 @@
     const primaryEdgeY = boundaryCrossing?.y ?? clamp(field.ground - ball.z + ball.depth * .1, field.primaryY + 12, field.ground - 5);
     if (crossedPrimaryEdge && !ball.primaryEdgeCrossed) {
       ball.primaryEdgeCrossed = true;
+      // The score blast owns the screen edge from this instant. Do not leave a
+      // detached batted-ball ribbon after the ball itself has exited.
+      ball.trail = [];
+      ball.flightEffect = null;
       ball.edgeHeight = clamp((field.ground - primaryEdgeY) / Math.max(1, field.playHeight), 0, 1);
       const reward = edgeReward(ball.edgeHeight);
       awardBoundaryScore();
@@ -3292,21 +3296,10 @@
   function drawBattedFlightEffect(shown, screenY, trail, visibility, state = ball) {
     const profile = state?.flightEffect;
     if (!profile || profile.kind === "none" || shown.held || !state?.hit) return;
-    const previous = trail.length > 1 ? trail[trail.length - 2] : null;
-    const dx = previous ? shown.x - previous.x : state.vx || 1;
-    const dy = previous ? screenY - previous.screenY : -state.vz || 0;
-    const magnitude = Math.max(1, Math.hypot(dx, dy));
-    const ux = dx / magnitude;
-    const uy = dy / magnitude;
-    const nx = -uy;
-    const ny = ux;
-    const speed = Math.max(0, previous?.speed || Math.hypot(state.vx || 0, state.vz || 0));
+    const points = trail.slice(-10);
+    if (points.length < 2) return;
     const intensity = profile.intensity * (state.grounded ? .28 : 1);
     if (intensity <= .02) return;
-    const tailLength = clamp(shown.r * (6 + intensity * 15) + speed * .045, shown.r * 5, shown.r * 24);
-    const tailX = shown.x - ux * tailLength;
-    const tailY = screenY - uy * tailLength;
-    const time = (state.spinPhase || 0) + profile.seed;
     const fiery = profile.kind === "ember" || profile.kind === "fire" || profile.kind === "plasma";
     const charged = profile.kind === "electric" || profile.kind === "plasma";
 
@@ -3314,67 +3307,41 @@
     ctx.globalCompositeOperation = "lighter";
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
-    if (fiery) {
-      const outer = ctx.createLinearGradient(tailX, tailY, shown.x, screenY);
-      outer.addColorStop(0, "rgba(255,61,28,0)");
-      outer.addColorStop(.4, profile.kind === "ember" ? "rgba(255,167,53,.18)" : "rgba(255,77,30,.42)");
-      outer.addColorStop(1, "rgba(255,239,177,.94)");
-      ctx.globalAlpha = visibility * intensity;
-      ctx.strokeStyle = outer;
-      ctx.shadowColor = profile.kind === "ember" ? "#ffc94e" : "#ff532d";
-      ctx.shadowBlur = shown.r * (1.8 + intensity * 2.5);
-      ctx.lineWidth = shown.r * (profile.kind === "ember" ? 1.2 : 2.25 + intensity * .65);
-      ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(shown.x, screenY); ctx.stroke();
-      ctx.shadowBlur = 0;
-      for (let index = 0; index < (profile.kind === "ember" ? 2 : 4); index++) {
-        const offset = (index - 1.5) * shown.r * .34;
-        const wiggle = Math.sin(time * (2.6 + index * .43) + index * 4.1) * shown.r * .55;
-        ctx.globalAlpha = visibility * intensity * (.22 + index * .09);
-        ctx.strokeStyle = index % 2 ? "#ffb33f" : "#ff5a2b";
-        ctx.lineWidth = Math.max(.65, shown.r * (.38 + intensity * .2));
+    const drawTrajectoryRibbon = (color, width, alpha, dash = []) => {
+      ctx.setLineDash(dash);
+      for (let index = 1; index < points.length; index++) {
+        const from = points[index - 1];
+        const to = points[index];
+        const age = Math.min(from.fade ?? 1, to.fade ?? 1);
+        if (age <= .015) continue;
+        ctx.globalAlpha = visibility * intensity * alpha * age;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = Math.max(.55, width * (.48 + index / points.length * .52));
+        const midX = (from.x + to.x) * .5;
+        const midY = (from.screenY + to.screenY) * .5;
         ctx.beginPath();
-        ctx.moveTo(shown.x - ux * shown.r * .45 + nx * offset, screenY - uy * shown.r * .45 + ny * offset);
-        ctx.quadraticCurveTo(shown.x - ux * tailLength * .42 + nx * (offset + wiggle), screenY - uy * tailLength * .42 + ny * (offset + wiggle), tailX + nx * offset, tailY + ny * offset);
+        ctx.moveTo(from.x, from.screenY);
+        ctx.quadraticCurveTo(midX, midY, to.x, to.screenY);
         ctx.stroke();
       }
+      ctx.setLineDash([]);
+    };
+    if (fiery) {
+      ctx.shadowColor = profile.kind === "ember" ? "#ffc94e" : "#ff532d";
+      ctx.shadowBlur = shown.r * (1.8 + intensity * 2.5);
+      drawTrajectoryRibbon(profile.kind === "ember" ? "#ffb33f" : "#ff5a2b", shown.r * (profile.kind === "ember" ? 1.15 : 2.25), .52);
+      ctx.shadowBlur = 0;
+      drawTrajectoryRibbon(profile.kind === "ember" ? "#fff2a8" : "#ffd45c", shown.r * .62, .82);
     }
     if (charged) {
-      const arcCount = profile.kind === "plasma" ? 3 : 2;
-      for (let arc = 0; arc < arcCount; arc++) {
-        const offset = (arc - (arcCount - 1) / 2) * shown.r * 1.05;
-        const drawArc = (color, width, alpha) => {
-          ctx.globalAlpha = visibility * intensity * alpha;
-          ctx.strokeStyle = color;
-          ctx.lineWidth = width;
-          ctx.beginPath();
-          for (let step = 0; step <= 6; step++) {
-            const progress = step / 6;
-            const jitter = step === 0 || step === 6 ? 0 : Math.sin(time * 5 + arc * 7 + step * 3.7) * shown.r * (.48 + intensity * .48);
-            const px = shown.x - ux * tailLength * progress + nx * (offset * (1 - progress) + jitter);
-            const py = screenY - uy * tailLength * progress + ny * (offset * (1 - progress) + jitter);
-            if (step) ctx.lineTo(px, py); else ctx.moveTo(px, py);
-          }
-          ctx.stroke();
-        };
-        ctx.shadowColor = "#42dfff";
-        ctx.shadowBlur = shown.r * (2.1 + intensity * 1.4);
-        drawArc("#36cfff", Math.max(.8, shown.r * .38), .55);
-        ctx.shadowBlur = 0;
-        drawArc("#f4ffff", Math.max(.45, shown.r * .13), .9);
-      }
-      for (let index = 0; index < 4; index++) {
-        const angle = time * (2.1 + index * .15) + index * Math.PI / 2;
-        const orbit = shown.r * (1.4 + intensity * .78);
-        ctx.globalAlpha = visibility * intensity * .72;
-        ctx.fillStyle = index % 2 ? "#79efff" : "#ffffff";
-        ctx.beginPath(); ctx.arc(shown.x + Math.cos(angle) * orbit, screenY + Math.sin(angle) * orbit * .58, Math.max(.75, shown.r * .16), 0, Math.PI * 2); ctx.fill();
-      }
+      ctx.shadowColor = "#42dfff";
+      ctx.shadowBlur = shown.r * (2.1 + intensity * 1.4);
+      drawTrajectoryRibbon("#36cfff", shown.r * .82, .62, [shown.r * .85, shown.r * 1.1]);
+      ctx.shadowBlur = 0;
+      drawTrajectoryRibbon("#f4ffff", shown.r * .24, .92, [shown.r * .42, shown.r * 1.54]);
     }
     if (profile.kind === "wind") {
-      ctx.globalAlpha = visibility * intensity * .45;
-      ctx.strokeStyle = "#fff3bf";
-      ctx.lineWidth = Math.max(.5, shown.r * .32);
-      ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(shown.x, screenY); ctx.stroke();
+      drawTrajectoryRibbon("#fff3bf", shown.r * .42, .45);
     }
     ctx.restore();
   }
@@ -3392,7 +3359,17 @@
     const x = lerp(field.primaryX + field.playWidth * .25, field.primaryX + field.playWidth * .77, progress);
     const y = field.primaryY + field.playHeight * (.56 - Math.sin(progress * Math.PI) * .22);
     const state = { flightEffect: flightEffectPreview.profile, hit: true, grounded: false, vx: 820, vz: 250, spinPhase: elapsed * 23 };
-    drawBattedFlightEffect({ x, r: radius, held: false }, y, [{ x: x - radius * 2.1, screenY: y + radius * .42, speed: 820 }], 1, state);
+    const previewTrail = Array.from({ length: 7 }, (_, index) => {
+      const tailProgress = index / 6;
+      return {
+        x: x - field.playWidth * .14 * (1 - tailProgress),
+        screenY: y + field.playHeight * .08 * (1 - tailProgress) * (1 - tailProgress),
+        speed: 820,
+        fade: .18 + tailProgress * .82
+      };
+    });
+    previewTrail[previewTrail.length - 1] = { x, screenY: y, speed: 820, fade: 1 };
+    drawBattedFlightEffect({ x, r: radius, held: false }, y, previewTrail, 1, state);
     ctx.save();
     const sphere = ctx.createRadialGradient(x - radius * .34, y - radius * .38, radius * .08, x, y, radius * 1.08);
     sphere.addColorStop(0, "#ffffff"); sphere.addColorStop(.7, "#f3e4c8"); sphere.addColorStop(1, "#8d6a4b");

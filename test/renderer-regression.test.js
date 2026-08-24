@@ -72,4 +72,6 @@ test("batted balls retain a visible strength-specific flight signature", () => {
   assert.match(source, /drawBattedFlightEffect\(shown, screenY, battedTrail, visibility\)/);
   assert.match(source, /function drawFlightEffectPreview\(\)/);
   assert.match(source, /flightEffectPreview = \{ profile, started: performance\.now\(\), duration: 1\.35 \}/);
+  assert.match(source, /ball\.trail = \[\];[\s\S]*?ball\.flightEffect = null;/);
+  assert.match(source, /const drawTrajectoryRibbon = \(/);
 });
