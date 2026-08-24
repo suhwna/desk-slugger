@@ -26,6 +26,10 @@
   const GameRules = window.DeskSluggerRules;
   if (!GameRules) throw new Error("Desk Slugger game rules failed to load.");
   const ANIMATION_FPS = 12;
+  // A transparent desktop window can cover a 4K/HiDPI display. Keeping the
+  // backing canvas bounded is far more important than supersampling tiny
+  // stick figures, and avoids redrawing tens of millions of pixels per frame.
+  const RENDER_PIXEL_BUDGET = 6_600_000;
   const CATCH_RECEIVE_END = .42;
   const CATCH_RELEASE_AT = 1.04;
   const RETURN_ARRIVE_AT = 1.72;
@@ -90,6 +94,7 @@
   const HOME_RUN_REWARDS = GameRules.HOME_RUN_REWARDS;
   let width = innerWidth;
   let height = innerHeight;
+  let effectDensity = 1;
   let desktopLayout = {
     primaryX: 0,
     primaryY: 0,
@@ -335,7 +340,12 @@
   function resize() {
     width = innerWidth;
     height = innerHeight;
-    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const nativeDpr = Math.min(devicePixelRatio || 1, 2);
+    const pixelBoundDpr = Math.sqrt(RENDER_PIXEL_BUDGET / Math.max(1, width * height));
+    const dpr = Math.min(nativeDpr, pixelBoundDpr);
+    // On displays where we deliberately lower the backing resolution, retain
+    // the same effect identity while reducing repeated ribbons and particles.
+    effectDensity = clamp(dpr / nativeDpr, .55, 1);
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     canvas.style.width = `${width}px`;
@@ -1202,7 +1212,7 @@
     const charged = profile.kind === "electric" || profile.kind === "plasma";
     if (fiery) {
       const colorsFire = profile.kind === "ember" ? ["#fff2a8", "#ffc34b", "#ff8c38"] : ["#ffffff", "#ffd45c", "#ff6b2e", "#cf2d25"];
-      const count = profile.kind === "ember" ? 7 : 15;
+      const count = Math.max(5, Math.round((profile.kind === "ember" ? 7 : 15) * effectDensity));
       for (let index = 0; index < count; index++) {
         const angle = directionAngle + rand(-.55, .55) + (index % 6 === 0 ? Math.PI : 0);
         const length = rand(18, 66) * depthScale;
@@ -1213,7 +1223,8 @@
     if (charged) {
       const life = .34;
       impactRings.push({ x, y, angle: directionAngle, squash: .34, radius: 4, startRadius: 4, maxRadius: 66 * depthScale, life, maxLife: life, color: "#77eaff", width: 2.1, glow: .76, alphaScale: 1.15, layer: "front" });
-      for (let index = 0; index < 11; index++) {
+      const sparkCount = Math.max(5, Math.round(11 * effectDensity));
+      for (let index = 0; index < sparkCount; index++) {
         const angle = directionAngle + (index / 10 - .5) * 1.15;
         const speed = rand(100, 220) * depthScale;
         const sparkLife = rand(.22, .42);
@@ -1237,9 +1248,10 @@
     const depthAlpha = clamp(1 + depth * .16, .78, 1.12);
     const behindShare = clamp(.48 - depth * .34, .16, .82);
     const layerFor = () => Math.random() < behindShare ? "back" : "front";
-    const forwardCount = Math.ceil(strength.lines * .76);
+    const lineCount = Math.max(3, Math.round(strength.lines * effectDensity));
+    const forwardCount = Math.ceil(lineCount * .76);
 
-    for (let index = 0; index < strength.lines; index++) {
+    for (let index = 0; index < lineCount; index++) {
       const forward = index < forwardCount;
       const baseAngle = directionAngle + (forward ? 0 : Math.PI);
       const spread = flight.spread * (forward ? 1 : 1.45);
@@ -1291,8 +1303,9 @@
       });
     }
 
-    for (let index = 0; index < strength.particles; index++) {
-      const forward = index < Math.ceil(strength.particles * .78);
+    const particleCount = Math.max(2, Math.round(strength.particles * effectDensity));
+    for (let index = 0; index < particleCount; index++) {
+      const forward = index < Math.ceil(particleCount * .78);
       const angle = directionAngle + (forward ? rand(-flight.spread * 1.25, flight.spread * 1.25) : Math.PI + rand(-.72, .72));
       const speed = rand(52, 175) * strength.scale * depthScale * (forward ? 1 : .42);
       const life = rand(.17, .3 + strengthIndex * .04) * lifeScale;
@@ -1898,7 +1911,9 @@
     addFlightSignatureImpact(impactX, impactY, effectAngle, ball.flightEffect, bat.depth);
     if (luckyHit) addLuckyImpact(impactX, impactY, effectAngle, bat.depth);
     const heavyContact = strengthIndex >= 4;
-    const precisionFreezeFrames = perfectContact ? 2.1 : strengthIndex >= 4 && accuracy >= .76 ? 1.2 : 0;
+    // The full 0.55 second hold read as a renderer stall on a desktop overlay.
+    // Keep the frame punch, but cap a PERFECT at a deliberate ~0.44 seconds.
+    const precisionFreezeFrames = perfectContact ? .75 : strengthIndex >= 4 && accuracy >= .76 ? .45 : 0;
     const freezeFrames = impact.strength.freeze + precisionFreezeFrames;
     impactFreeze = freezeFrames / ANIMATION_FPS;
     impactFreezeMax = impactFreeze;
@@ -3319,7 +3334,7 @@
   function drawBattedFlightEffect(shown, screenY, trail, visibility, state = ball) {
     const profile = state?.flightEffect;
     if (!profile || profile.kind === "none" || shown.held || !state?.hit) return;
-    const points = trail.slice(-10);
+    const points = trail.slice(-Math.max(5, Math.round(10 * effectDensity)));
     if (points.length < 2) return;
     const intensity = profile.intensity * (state.grounded ? .28 : 1);
     if (intensity <= .02) return;
@@ -3350,7 +3365,8 @@
       ctx.setLineDash([]);
     };
     const drawTrajectoryNodes = (color, size, alpha, every = 2, diamond = false) => {
-      for (let index = 1; index < points.length - 1; index += every) {
+      const nodeStep = Math.max(every, Math.round(every / effectDensity));
+      for (let index = 1; index < points.length - 1; index += nodeStep) {
         const point = points[index];
         const age = point.fade ?? 1;
         if (age <= .03) continue;

@@ -81,10 +81,12 @@ test("batted balls retain a visible strength-specific flight signature", () => {
 test("strong contact gets its own visible impact and longer perfect hit-stop", () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "renderer.js"), "utf8");
   assert.match(source, /let impactSignatures = \[\];/);
-  assert.match(source, /precisionFreezeFrames = perfectContact \? 2\.1/);
+  assert.match(source, /precisionFreezeFrames = perfectContact \? \.75/);
   assert.match(source, /impactSignatures\.push\(\{ kind: profile\.kind/);
   assert.match(source, /for \(const signature of impactSignatures\)/);
   assert.match(source, /signature\.kind === "fire"/);
   assert.match(source, /signature\.kind === "electric"/);
   assert.match(source, /signature\.kind === "plasma"/);
+  assert.match(source, /const RENDER_PIXEL_BUDGET = 6_600_000/);
+  assert.match(source, /effectDensity = clamp\(dpr \/ nativeDpr, \.55, 1\)/);
 });
