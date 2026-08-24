@@ -151,6 +151,7 @@
   let rankingPreviousPaused = false;
   let effectPreviewUntil = 0;
   let effectPreviewTimers = [];
+  let flightEffectPreview = null;
   let pitcherCollisionPreview = false;
   let pitcherReactionPose = null;
   let pitcherReactionKind = "body";
@@ -413,6 +414,7 @@
     scoreSubmitted = false;
     beginRankingSession();
     effectPreviewUntil = 0;
+    flightEffectPreview = null;
     pitcherCollisionPreview = false;
     pitcherReactionPose = null;
     pitcherReactionKind = "body";
@@ -1355,34 +1357,39 @@
     impactLines = [];
     impactRings = [];
     edgeBlasts = [];
-    const pageMs = 1550;
-    effectPreviewUntil = performance.now() + HIT_STRENGTHS.length * pageMs + 500;
-    HIT_STRENGTHS.forEach((strength, strengthIndex) => {
+    flightEffectPreview = null;
+    const showcases = [
+      { strengthIndex: 2, trajectory: 3, power: .64, label: "WIND", color: "#fff3bf" },
+      { strengthIndex: 3, trajectory: 4, power: .76, label: "EMBER", color: "#ffc34b" },
+      { strengthIndex: 4, trajectory: 3, power: .9, label: "FIRE", color: "#ff6b2e" },
+      { strengthIndex: 4, trajectory: 6, power: .92, label: "ELECTRIC", color: "#70e9ff" },
+      { strengthIndex: 5, trajectory: 7, power: 1, label: "PLASMA", color: "#ffffff" }
+    ];
+    const pageMs = 1740;
+    effectPreviewUntil = performance.now() + showcases.length * pageMs + 450;
+    showcases.forEach((showcase, index) => {
       const timer = setTimeout(() => {
         const field = scene();
         particles = [];
         feedbacks = [];
         impactLines = [];
         impactRings = [];
-        BATTED_TRAJECTORIES.forEach((flight, trajectory) => {
-          const column = trajectory % 4;
-          const row = Math.floor(trajectory / 4);
-          const x = field.primaryX + field.playWidth * (.17 + column * .22);
-          const y = field.primaryY + field.playHeight * (.3 + row * .34);
-          const previousMax = trajectory ? BATTED_TRAJECTORIES[trajectory - 1].max : -8;
-          const launchDegrees = (previousMax + flight.max) * .5;
-          addImpact(x, y, {
-            strengthIndex,
-            trajectoryIndex: trajectory,
-            directionAngle: -launchDegrees * Math.PI / 180,
-            depth: column % 2 ? .42 : -.42,
-            power: lerp(.35, 1, strengthIndex / 5),
-            lifeScale: 3.4
-          });
-          addFeedback(`${strength.label} · ${flight.label}`, x, y + 35, strength.color, 11.5, 1.28);
+        const x = field.primaryX + field.playWidth * .25;
+        const y = field.primaryY + field.playHeight * .56;
+        const profile = battedFlightEffect(showcase.strengthIndex, showcase.trajectory, showcase.power);
+        const impact = addImpact(x, y, {
+          strengthIndex: showcase.strengthIndex,
+          trajectoryIndex: showcase.trajectory,
+          directionAngle: -.18,
+          depth: .1,
+          power: showcase.power,
+          lifeScale: 2.1
         });
-        shake = strength.shake * .18;
-      }, strengthIndex * pageMs);
+        addFlightSignatureImpact(x, y, -.18, profile, .1);
+        flightEffectPreview = { profile, started: performance.now(), duration: 1.35 };
+        addFeedback(showcase.label, x, y - 30 * field.unit, showcase.color, 13, 1.12);
+        shake = impact.strength.shake * .23;
+      }, index * pageMs);
       effectPreviewTimers.push(timer);
     });
   }
@@ -3282,24 +3289,24 @@
     });
   }
 
-  function drawBattedFlightEffect(shown, screenY, trail, visibility) {
-    const profile = ball?.flightEffect;
-    if (!profile || profile.kind === "none" || shown.held || !ball?.hit) return;
+  function drawBattedFlightEffect(shown, screenY, trail, visibility, state = ball) {
+    const profile = state?.flightEffect;
+    if (!profile || profile.kind === "none" || shown.held || !state?.hit) return;
     const previous = trail.length > 1 ? trail[trail.length - 2] : null;
-    const dx = previous ? shown.x - previous.x : ball.vx || 1;
-    const dy = previous ? screenY - previous.screenY : -ball.vz || 0;
+    const dx = previous ? shown.x - previous.x : state.vx || 1;
+    const dy = previous ? screenY - previous.screenY : -state.vz || 0;
     const magnitude = Math.max(1, Math.hypot(dx, dy));
     const ux = dx / magnitude;
     const uy = dy / magnitude;
     const nx = -uy;
     const ny = ux;
-    const speed = Math.max(0, previous?.speed || Math.hypot(ball.vx || 0, ball.vz || 0));
-    const intensity = profile.intensity * (ball.grounded ? .28 : 1);
+    const speed = Math.max(0, previous?.speed || Math.hypot(state.vx || 0, state.vz || 0));
+    const intensity = profile.intensity * (state.grounded ? .28 : 1);
     if (intensity <= .02) return;
     const tailLength = clamp(shown.r * (6 + intensity * 15) + speed * .045, shown.r * 5, shown.r * 24);
     const tailX = shown.x - ux * tailLength;
     const tailY = screenY - uy * tailLength;
-    const time = (ball.spinPhase || 0) + profile.seed;
+    const time = (state.spinPhase || 0) + profile.seed;
     const fiery = profile.kind === "ember" || profile.kind === "fire" || profile.kind === "plasma";
     const charged = profile.kind === "electric" || profile.kind === "plasma";
 
@@ -3369,6 +3376,30 @@
       ctx.lineWidth = Math.max(.5, shown.r * .32);
       ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(shown.x, screenY); ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  function drawFlightEffectPreview() {
+    if (!flightEffectPreview) return;
+    const elapsed = (performance.now() - flightEffectPreview.started) / 1000;
+    if (elapsed >= flightEffectPreview.duration) {
+      flightEffectPreview = null;
+      return;
+    }
+    const field = scene();
+    const progress = clamp(elapsed / flightEffectPreview.duration, 0, 1);
+    const radius = Math.max(3, field.unit * 3.15);
+    const x = lerp(field.primaryX + field.playWidth * .25, field.primaryX + field.playWidth * .77, progress);
+    const y = field.primaryY + field.playHeight * (.56 - Math.sin(progress * Math.PI) * .22);
+    const state = { flightEffect: flightEffectPreview.profile, hit: true, grounded: false, vx: 820, vz: 250, spinPhase: elapsed * 23 };
+    drawBattedFlightEffect({ x, r: radius, held: false }, y, [{ x: x - radius * 2.1, screenY: y + radius * .42, speed: 820 }], 1, state);
+    ctx.save();
+    const sphere = ctx.createRadialGradient(x - radius * .34, y - radius * .38, radius * .08, x, y, radius * 1.08);
+    sphere.addColorStop(0, "#ffffff"); sphere.addColorStop(.7, "#f3e4c8"); sphere.addColorStop(1, "#8d6a4b");
+    ctx.fillStyle = sphere;
+    ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#b12627"; ctx.lineWidth = Math.max(.6, radius * .18);
+    ctx.beginPath(); ctx.arc(x, y, radius * .68, -.9, .9); ctx.stroke();
     ctx.restore();
   }
 
@@ -4631,6 +4662,7 @@
     drawEffects("back");
     drawBatter(displayBat);
     drawBall(displayBall);
+    drawFlightEffectPreview();
     drawEffects("front");
     drawHeavyHitStop();
     drawEdgeBlasts();

@@ -141,7 +141,7 @@ function rebuildTrayMenu() {
         }
       }
     },
-    { label: "점수 이펙트 미리보기", click: previewHomeRunEffects },
+    { label: "타격 이펙트 미리보기", click: previewHitEffects },
     { type: "separator" },
     { label: "종료", click: quitGame }
   ]));
