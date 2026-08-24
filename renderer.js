@@ -1179,6 +1179,17 @@
     return { kind: strengthIndex === 3 ? "ember" : "wind", intensity, seed: Math.random() * Math.PI * 2 };
   }
 
+  function flightEffectTrailProfile(kind) {
+    return {
+      none: { life: 1, points: 0 },
+      wind: { life: .95, points: 0 },
+      ember: { life: 1.22, points: 3 },
+      fire: { life: 1.58, points: 8 },
+      electric: { life: 1.43, points: 6 },
+      plasma: { life: 1.82, points: 11 }
+    }[kind] || { life: 1, points: 0 };
+  }
+
   function addFlightSignatureImpact(x, y, directionAngle, profile, depth = 0) {
     if (!profile || profile.kind === "none" || profile.kind === "wind") return;
     const depthScale = clamp(1 + depth * .12, .86, 1.14);
@@ -1925,10 +1936,11 @@
     const speedFactor = clamp((speed - 70) / 760, 0, 1);
     const baseLife = mode === "hit" ? .24 : mode === "pitch" ? .19 : mode === "return" ? .15 : .09;
     const readability = mode === "pitch" ? GameRules.pitchReadabilityProfile(ball) : null;
-    const life = baseLife * lerp(.72, 1.12, speedFactor) * (readability?.trailLifeScale || 1);
+    const battedEffect = mode === "hit" ? flightEffectTrailProfile(ball.flightEffect?.kind) : null;
+    const life = baseLife * lerp(.72, 1.12, speedFactor) * (readability?.trailLifeScale || 1) * (battedEffect?.life || 1);
     ball.trail.push({ x, y, z, depth, screenY, r, at: now, life, speed, mode });
     ball.trail = ball.trail.filter((point) => (now - point.at) / 1000 < point.life);
-    const maximumPoints = 16 + (readability?.trailPointBonus || 0);
+    const maximumPoints = 16 + (readability?.trailPointBonus || 0) + (battedEffect?.points || 0);
     if (ball.trail.length > maximumPoints) ball.trail.splice(0, ball.trail.length - maximumPoints);
   }
 
@@ -3326,22 +3338,54 @@
       }
       ctx.setLineDash([]);
     };
+    const drawTrajectoryNodes = (color, size, alpha, every = 2, diamond = false) => {
+      for (let index = 1; index < points.length - 1; index += every) {
+        const point = points[index];
+        const age = point.fade ?? 1;
+        if (age <= .03) continue;
+        ctx.save();
+        ctx.translate(point.x, point.screenY);
+        ctx.globalAlpha = visibility * intensity * alpha * age;
+        ctx.fillStyle = color;
+        ctx.strokeStyle = color;
+        if (diamond) {
+          ctx.rotate(Math.PI * .25);
+          ctx.lineWidth = Math.max(.55, size * .22);
+          ctx.strokeRect(-size, -size, size * 2, size * 2);
+        } else {
+          ctx.beginPath(); ctx.arc(0, 0, size, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+      }
+    };
     if (fiery) {
-      ctx.shadowColor = profile.kind === "ember" ? "#ffc94e" : "#ff532d";
+      ctx.shadowColor = profile.kind === "ember" ? "#ffc94e" : profile.kind === "plasma" ? "#b463ff" : "#ff532d";
       ctx.shadowBlur = shown.r * (1.8 + intensity * 2.5);
-      drawTrajectoryRibbon(profile.kind === "ember" ? "#ffb33f" : "#ff5a2b", shown.r * (profile.kind === "ember" ? 1.15 : 2.25), .52);
+      drawTrajectoryRibbon(profile.kind === "ember" ? "#ff9d3d" : profile.kind === "plasma" ? "#a95cff" : "#ff4a28", shown.r * (profile.kind === "ember" ? 1.1 : 2.55), .58);
       ctx.shadowBlur = 0;
-      drawTrajectoryRibbon(profile.kind === "ember" ? "#fff2a8" : "#ffd45c", shown.r * .62, .82);
+      drawTrajectoryRibbon(profile.kind === "ember" ? "#ffe47a" : profile.kind === "plasma" ? "#7eeeff" : "#ffd45c", shown.r * .68, .88);
+      if (profile.kind === "ember") drawTrajectoryNodes("#fff0a1", shown.r * .28, .86, 2);
+      if (profile.kind === "fire") drawTrajectoryNodes("#ffb13d", shown.r * .36, .62, 2);
     }
     if (charged) {
       ctx.shadowColor = "#42dfff";
       ctx.shadowBlur = shown.r * (2.1 + intensity * 1.4);
-      drawTrajectoryRibbon("#36cfff", shown.r * .82, .62, [shown.r * .85, shown.r * 1.1]);
+      drawTrajectoryRibbon(profile.kind === "plasma" ? "#65e7ff" : "#1599ff", shown.r * (profile.kind === "plasma" ? 1.05 : .74), .72);
       ctx.shadowBlur = 0;
-      drawTrajectoryRibbon("#f4ffff", shown.r * .24, .92, [shown.r * .42, shown.r * 1.54]);
+      drawTrajectoryRibbon("#f4ffff", shown.r * .25, .94);
+      drawTrajectoryNodes(profile.kind === "plasma" ? "#e7b4ff" : "#75efff", shown.r * .38, .86, profile.kind === "plasma" ? 2 : 3, true);
     }
     if (profile.kind === "wind") {
       drawTrajectoryRibbon("#fff3bf", shown.r * .42, .45);
+    }
+    if (profile.kind === "fire" || profile.kind === "electric" || profile.kind === "plasma") {
+      const auraColor = profile.kind === "fire" ? "#ffb43d" : profile.kind === "electric" ? "#67eaff" : "#ffffff";
+      ctx.globalAlpha = visibility * intensity * .72;
+      ctx.strokeStyle = auraColor;
+      ctx.shadowColor = auraColor;
+      ctx.shadowBlur = shown.r * 2.2;
+      ctx.lineWidth = Math.max(.75, shown.r * .18);
+      ctx.beginPath(); ctx.arc(shown.x, screenY, shown.r * (profile.kind === "plasma" ? 1.75 : 1.42), 0, Math.PI * 2); ctx.stroke();
     }
     ctx.restore();
   }
