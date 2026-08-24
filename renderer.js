@@ -1169,6 +1169,41 @@
     return index < 0 ? BATTED_TRAJECTORIES.length - 1 : index;
   }
 
+  function battedFlightEffect(strengthIndex, trajectory, power, luckyHit = false, foul = false) {
+    if (foul || strengthIndex <= 1) return { kind: "none", intensity: 0, seed: 0 };
+    const intensity = clamp(.3 + strengthIndex * .14 + power * .08, 0, 1);
+    if (luckyHit || strengthIndex >= 5) return { kind: "plasma", intensity: 1, seed: Math.random() * Math.PI * 2 };
+    if (strengthIndex === 4) return { kind: trajectory >= 5 ? "electric" : "fire", intensity, seed: Math.random() * Math.PI * 2 };
+    return { kind: strengthIndex === 3 ? "ember" : "wind", intensity, seed: Math.random() * Math.PI * 2 };
+  }
+
+  function addFlightSignatureImpact(x, y, directionAngle, profile, depth = 0) {
+    if (!profile || profile.kind === "none" || profile.kind === "wind") return;
+    const depthScale = clamp(1 + depth * .12, .86, 1.14);
+    const fiery = profile.kind === "ember" || profile.kind === "fire" || profile.kind === "plasma";
+    const charged = profile.kind === "electric" || profile.kind === "plasma";
+    if (fiery) {
+      const colorsFire = profile.kind === "ember" ? ["#fff2a8", "#ffc34b", "#ff8c38"] : ["#ffffff", "#ffd45c", "#ff6b2e", "#cf2d25"];
+      const count = profile.kind === "ember" ? 7 : 15;
+      for (let index = 0; index < count; index++) {
+        const angle = directionAngle + rand(-.55, .55) + (index % 6 === 0 ? Math.PI : 0);
+        const length = rand(18, 66) * depthScale;
+        const life = rand(.19, .34);
+        impactLines.push({ x, y, angle, length, start: rand(2, 5), delay: rand(0, .03), color: colorsFire[index % colorsFire.length], width: rand(1, 2.6) * depthScale, curve: rand(-.18, .18) * length, alphaScale: 1.1, layer: index % 4 ? "front" : "back", life, maxLife: life });
+      }
+    }
+    if (charged) {
+      const life = .34;
+      impactRings.push({ x, y, angle: directionAngle, squash: .34, radius: 4, startRadius: 4, maxRadius: 66 * depthScale, life, maxLife: life, color: "#77eaff", width: 2.1, glow: .76, alphaScale: 1.15, layer: "front" });
+      for (let index = 0; index < 11; index++) {
+        const angle = directionAngle + (index / 10 - .5) * 1.15;
+        const speed = rand(100, 220) * depthScale;
+        const sparkLife = rand(.22, .42);
+        particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, color: index % 3 ? "#70e9ff" : "#ffffff", life: sparkLife, maxLife: sparkLife, size: rand(1.25, 2.8) * depthScale, shape: index % 3 ? "diamond" : "star", rotation: angle, spin: rand(-7, 7), gravity: 18, drag: .08, alphaScale: 1.1, layer: index % 4 ? "front" : "back", pulseRate: 18, phase: index });
+      }
+    }
+  }
+
   function addImpact(x, y, options) {
     const {
       strengthIndex = 2,
@@ -1630,6 +1665,7 @@
     ball.trail = [];
     ball.strengthIndex = details.strengthIndex;
     ball.trajectoryIndex = details.trajectoryIndex;
+    ball.flightEffect = battedFlightEffect(details.strengthIndex, details.trajectoryIndex, details.power, false, true);
     impactDisplayBat = contact.bat || bat;
     phase = "foul";
     phaseTime = 0;
@@ -1816,6 +1852,7 @@
     ball.trajectoryIndex = trajectory;
     ball.trajectoryType = BATTED_TRAJECTORIES[trajectory].key;
     ball.contactType = trajectory <= 1 ? "GROUNDER" : trajectory <= 4 ? "LINER" : "FLY";
+    ball.flightEffect = battedFlightEffect(strengthIndex, trajectory, power, luckyHit);
     ball.homerCandidate = power > .62 && launchAngle > .28;
     ball.trail = [];
     phase = "flight";
@@ -1832,6 +1869,7 @@
       depth: bat.depth,
       power
     });
+    addFlightSignatureImpact(impactX, impactY, effectAngle, ball.flightEffect, bat.depth);
     if (luckyHit) addLuckyImpact(impactX, impactY, effectAngle, bat.depth);
     const heavyContact = strengthIndex >= 4;
     const freezeFrames = impact.strength.freeze;
@@ -3244,6 +3282,96 @@
     });
   }
 
+  function drawBattedFlightEffect(shown, screenY, trail, visibility) {
+    const profile = ball?.flightEffect;
+    if (!profile || profile.kind === "none" || shown.held || !ball?.hit) return;
+    const previous = trail.length > 1 ? trail[trail.length - 2] : null;
+    const dx = previous ? shown.x - previous.x : ball.vx || 1;
+    const dy = previous ? screenY - previous.screenY : -ball.vz || 0;
+    const magnitude = Math.max(1, Math.hypot(dx, dy));
+    const ux = dx / magnitude;
+    const uy = dy / magnitude;
+    const nx = -uy;
+    const ny = ux;
+    const speed = Math.max(0, previous?.speed || Math.hypot(ball.vx || 0, ball.vz || 0));
+    const intensity = profile.intensity * (ball.grounded ? .28 : 1);
+    if (intensity <= .02) return;
+    const tailLength = clamp(shown.r * (6 + intensity * 15) + speed * .045, shown.r * 5, shown.r * 24);
+    const tailX = shown.x - ux * tailLength;
+    const tailY = screenY - uy * tailLength;
+    const time = (ball.spinPhase || 0) + profile.seed;
+    const fiery = profile.kind === "ember" || profile.kind === "fire" || profile.kind === "plasma";
+    const charged = profile.kind === "electric" || profile.kind === "plasma";
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    if (fiery) {
+      const outer = ctx.createLinearGradient(tailX, tailY, shown.x, screenY);
+      outer.addColorStop(0, "rgba(255,61,28,0)");
+      outer.addColorStop(.4, profile.kind === "ember" ? "rgba(255,167,53,.18)" : "rgba(255,77,30,.42)");
+      outer.addColorStop(1, "rgba(255,239,177,.94)");
+      ctx.globalAlpha = visibility * intensity;
+      ctx.strokeStyle = outer;
+      ctx.shadowColor = profile.kind === "ember" ? "#ffc94e" : "#ff532d";
+      ctx.shadowBlur = shown.r * (1.8 + intensity * 2.5);
+      ctx.lineWidth = shown.r * (profile.kind === "ember" ? 1.2 : 2.25 + intensity * .65);
+      ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(shown.x, screenY); ctx.stroke();
+      ctx.shadowBlur = 0;
+      for (let index = 0; index < (profile.kind === "ember" ? 2 : 4); index++) {
+        const offset = (index - 1.5) * shown.r * .34;
+        const wiggle = Math.sin(time * (2.6 + index * .43) + index * 4.1) * shown.r * .55;
+        ctx.globalAlpha = visibility * intensity * (.22 + index * .09);
+        ctx.strokeStyle = index % 2 ? "#ffb33f" : "#ff5a2b";
+        ctx.lineWidth = Math.max(.65, shown.r * (.38 + intensity * .2));
+        ctx.beginPath();
+        ctx.moveTo(shown.x - ux * shown.r * .45 + nx * offset, screenY - uy * shown.r * .45 + ny * offset);
+        ctx.quadraticCurveTo(shown.x - ux * tailLength * .42 + nx * (offset + wiggle), screenY - uy * tailLength * .42 + ny * (offset + wiggle), tailX + nx * offset, tailY + ny * offset);
+        ctx.stroke();
+      }
+    }
+    if (charged) {
+      const arcCount = profile.kind === "plasma" ? 3 : 2;
+      for (let arc = 0; arc < arcCount; arc++) {
+        const offset = (arc - (arcCount - 1) / 2) * shown.r * 1.05;
+        const drawArc = (color, width, alpha) => {
+          ctx.globalAlpha = visibility * intensity * alpha;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.beginPath();
+          for (let step = 0; step <= 6; step++) {
+            const progress = step / 6;
+            const jitter = step === 0 || step === 6 ? 0 : Math.sin(time * 5 + arc * 7 + step * 3.7) * shown.r * (.48 + intensity * .48);
+            const px = shown.x - ux * tailLength * progress + nx * (offset * (1 - progress) + jitter);
+            const py = screenY - uy * tailLength * progress + ny * (offset * (1 - progress) + jitter);
+            if (step) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+          }
+          ctx.stroke();
+        };
+        ctx.shadowColor = "#42dfff";
+        ctx.shadowBlur = shown.r * (2.1 + intensity * 1.4);
+        drawArc("#36cfff", Math.max(.8, shown.r * .38), .55);
+        ctx.shadowBlur = 0;
+        drawArc("#f4ffff", Math.max(.45, shown.r * .13), .9);
+      }
+      for (let index = 0; index < 4; index++) {
+        const angle = time * (2.1 + index * .15) + index * Math.PI / 2;
+        const orbit = shown.r * (1.4 + intensity * .78);
+        ctx.globalAlpha = visibility * intensity * .72;
+        ctx.fillStyle = index % 2 ? "#79efff" : "#ffffff";
+        ctx.beginPath(); ctx.arc(shown.x + Math.cos(angle) * orbit, screenY + Math.sin(angle) * orbit * .58, Math.max(.75, shown.r * .16), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    if (profile.kind === "wind") {
+      ctx.globalAlpha = visibility * intensity * .45;
+      ctx.strokeStyle = "#fff3bf";
+      ctx.lineWidth = Math.max(.5, shown.r * .32);
+      ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(shown.x, screenY); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function drawBall(shown) {
     if (!shown) return;
     const field = scene();
@@ -3274,6 +3402,7 @@
       ctx.beginPath(); ctx.arc(ball.startX, ball.startY, radius, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
+    let battedTrail = [];
     if (!shown.held && ball?.trail.length) {
       const now = performance.now();
       const trail = ball.trail
@@ -3332,7 +3461,9 @@
         }
         ctx.restore();
       }
+      battedTrail = trail;
     }
+    drawBattedFlightEffect(shown, screenY, battedTrail, visibility);
     if (!shown.held && visibility > .04) {
       const airHeight = Math.max(0, field.ground - screenY);
       const heightFade = clamp(airHeight / (field.playHeight * .38), 0, 1);

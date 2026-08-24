@@ -61,3 +61,13 @@ test("cinematic AI sprites retain procedural fallbacks", () => {
   assert.ok(fs.statSync(path.join(__dirname, "..", "assets", "cinematic-plane-burning.png")).size > 10000);
   assert.ok(fs.statSync(path.join(__dirname, "..", "assets", "cinematic-moon-damaged.png")).size > 10000);
 });
+
+test("batted balls retain a visible strength-specific flight signature", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "renderer.js"), "utf8");
+  assert.match(source, /function battedFlightEffect\(strengthIndex, trajectory, power, luckyHit = false, foul = false\)/);
+  assert.match(source, /kind: trajectory >= 5 \? "electric" : "fire"/);
+  assert.match(source, /kind: "plasma"/);
+  assert.match(source, /function addFlightSignatureImpact\(/);
+  assert.match(source, /function drawBattedFlightEffect\(/);
+  assert.match(source, /drawBattedFlightEffect\(shown, screenY, battedTrail, visibility\)/);
+});
