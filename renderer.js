@@ -125,6 +125,7 @@
   let feedbacks = [];
   let impactLines = [];
   let impactRings = [];
+  let impactSignatures = [];
   let edgeBlasts = [];
   let shake = 0;
   let impactFreeze = 0;
@@ -394,6 +395,7 @@
     feedbacks = [];
     impactLines = [];
     impactRings = [];
+    impactSignatures = [];
     edgeBlasts = [];
     ball = null;
     phase = "waiting";
@@ -1193,6 +1195,9 @@
   function addFlightSignatureImpact(x, y, directionAngle, profile, depth = 0) {
     if (!profile || profile.kind === "none" || profile.kind === "wind") return;
     const depthScale = clamp(1 + depth * .12, .86, 1.14);
+    const signatureLife = profile.kind === "plasma" ? .58 : profile.kind === "electric" ? .46 : profile.kind === "fire" ? .42 : .32;
+    const signatureScale = (profile.kind === "plasma" ? 40 : profile.kind === "electric" ? 33 : profile.kind === "fire" ? 35 : 24) * depthScale;
+    impactSignatures.push({ kind: profile.kind, x, y, angle: directionAngle, scale: signatureScale, life: signatureLife, maxLife: signatureLife, layer: "front" });
     const fiery = profile.kind === "ember" || profile.kind === "fire" || profile.kind === "plasma";
     const charged = profile.kind === "electric" || profile.kind === "plasma";
     if (fiery) {
@@ -1367,6 +1372,7 @@
     particles = [];
     impactLines = [];
     impactRings = [];
+    impactSignatures = [];
     edgeBlasts = [];
     flightEffectPreview = null;
     const showcases = [
@@ -1385,6 +1391,7 @@
         feedbacks = [];
         impactLines = [];
         impactRings = [];
+        impactSignatures = [];
         const x = field.primaryX + field.playWidth * .25;
         const y = field.primaryY + field.playHeight * .56;
         const profile = battedFlightEffect(showcase.strengthIndex, showcase.trajectory, showcase.power);
@@ -1413,6 +1420,7 @@
     feedbacks = [];
     impactLines = [];
     impactRings = [];
+    impactSignatures = [];
     edgeBlasts = [];
     const pageMs = 1860;
     effectPreviewUntil = performance.now() + HOME_RUN_REWARDS.length * pageMs + 450;
@@ -1890,7 +1898,8 @@
     addFlightSignatureImpact(impactX, impactY, effectAngle, ball.flightEffect, bat.depth);
     if (luckyHit) addLuckyImpact(impactX, impactY, effectAngle, bat.depth);
     const heavyContact = strengthIndex >= 4;
-    const freezeFrames = impact.strength.freeze;
+    const precisionFreezeFrames = perfectContact ? 2.1 : strengthIndex >= 4 && accuracy >= .76 ? 1.2 : 0;
+    const freezeFrames = impact.strength.freeze + precisionFreezeFrames;
     impactFreeze = freezeFrames / ANIMATION_FPS;
     impactFreezeMax = impactFreeze;
     impactPunch = heavyContact ? {
@@ -1898,8 +1907,8 @@
       y: impactY,
       strength: clamp((accuracy * .52 + power * .48 - .68) / .32, .35, 1),
       perfect: perfectContact,
-      life: perfectContact ? .62 : .48,
-      maxLife: perfectContact ? .62 : .48,
+      life: perfectContact ? .76 : .54,
+      maxLife: perfectContact ? .76 : .54,
       released: false,
       releaseLife: 0
     } : null;
@@ -2774,6 +2783,7 @@
       feedback.life -= dt;
     });
     impactLines.forEach((line) => { line.life -= dt; });
+    impactSignatures.forEach((signature) => { signature.life -= dt; });
     impactRings.forEach((ring) => {
       ring.life -= dt;
       const progress = 1 - clamp(ring.life / ring.maxLife, 0, 1);
@@ -2795,6 +2805,7 @@
     particles = particles.filter((particle) => particle.life > 0);
     feedbacks = feedbacks.filter((feedback) => feedback.life > 0);
     impactLines = impactLines.filter((line) => line.life > 0);
+    impactSignatures = impactSignatures.filter((signature) => signature.life > 0);
     impactRings = impactRings.filter((ring) => ring.life > 0);
     edgeBlasts = edgeBlasts.filter((blast) => blast.life > 0);
     if (impactPunch?.life <= 0) impactPunch = null;
@@ -4486,6 +4497,85 @@
   }
 
   function drawEffects(layer = "front") {
+    for (const signature of impactSignatures) {
+      if ((signature.layer || "front") !== layer) continue;
+      const life = clamp(signature.life / signature.maxLife, 0, 1);
+      const progress = 1 - life;
+      const scale = signature.scale * lerp(.48, 1.08, smooth(progress));
+      ctx.save();
+      ctx.translate(signature.x, signature.y);
+      ctx.rotate(signature.angle || 0);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = Math.pow(life, .58);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      if (signature.kind === "ember") {
+        ctx.strokeStyle = "#ffd45c";
+        ctx.lineWidth = Math.max(1, scale * .07);
+        for (let index = 0; index < 7; index++) {
+          const angle = -1.1 + index * .37;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(angle) * scale * .12, Math.sin(angle) * scale * .12);
+          ctx.lineTo(Math.cos(angle) * scale * .55, Math.sin(angle) * scale * .55);
+          ctx.stroke();
+        }
+      } else if (signature.kind === "fire") {
+        const flame = ctx.createLinearGradient(0, 0, scale, 0);
+        flame.addColorStop(0, "#fff5bc");
+        flame.addColorStop(.28, "#ffd34e");
+        flame.addColorStop(1, "#ff3d25");
+        ctx.fillStyle = flame;
+        for (let index = -2; index <= 2; index++) {
+          const offset = index * scale * .13;
+          const reach = scale * (.68 - Math.abs(index) * .08);
+          ctx.beginPath();
+          ctx.moveTo(-scale * .1, offset - scale * .09);
+          ctx.quadraticCurveTo(reach * .45, offset - scale * (.18 + Math.abs(index) * .03), reach, offset);
+          ctx.quadraticCurveTo(reach * .45, offset + scale * (.18 + Math.abs(index) * .03), -scale * .1, offset + scale * .09);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (signature.kind === "electric") {
+        ctx.strokeStyle = "#72eeff";
+        ctx.shadowColor = "#32caff";
+        ctx.shadowBlur = scale * .28;
+        ctx.lineWidth = Math.max(1.2, scale * .075);
+        for (let branch = -1; branch <= 1; branch++) {
+          const offset = branch * scale * .16;
+          ctx.beginPath();
+          ctx.moveTo(-scale * .16, offset);
+          ctx.lineTo(scale * .12, offset - scale * .17);
+          ctx.lineTo(scale * .3, offset + scale * .13);
+          ctx.lineTo(scale * .62, offset - scale * .06);
+          ctx.stroke();
+        }
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = Math.max(.6, scale * .024);
+        ctx.beginPath(); ctx.moveTo(-scale * .18, 0); ctx.lineTo(scale * .63, 0); ctx.stroke();
+      } else if (signature.kind === "plasma") {
+        ctx.fillStyle = "#ffffff";
+        ctx.shadowColor = "#b664ff";
+        ctx.shadowBlur = scale * .38;
+        ctx.beginPath();
+        for (let index = 0; index < 12; index++) {
+          const angle = index / 12 * Math.PI * 2;
+          const radius = index % 2 ? scale * .22 : scale * .78;
+          const px = Math.cos(angle) * radius;
+          const py = Math.sin(angle) * radius;
+          if (index) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+        }
+        ctx.closePath(); ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "#b863ff";
+        ctx.lineWidth = Math.max(1, scale * .055);
+        ctx.beginPath(); ctx.arc(0, 0, scale * .63, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = "#73f3ff";
+        ctx.lineWidth = Math.max(.7, scale * .026);
+        ctx.beginPath(); ctx.arc(0, 0, scale * .39, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
+    }
     for (const line of impactLines) {
       if ((line.layer || "front") !== layer) continue;
       const elapsed = line.maxLife - line.life;

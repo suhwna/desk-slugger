@@ -77,3 +77,14 @@ test("batted balls retain a visible strength-specific flight signature", () => {
   assert.match(source, /function flightEffectTrailProfile\(kind\)/);
   assert.match(source, /const drawTrajectoryNodes = \(/);
 });
+
+test("strong contact gets its own visible impact and longer perfect hit-stop", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "renderer.js"), "utf8");
+  assert.match(source, /let impactSignatures = \[\];/);
+  assert.match(source, /precisionFreezeFrames = perfectContact \? 2\.1/);
+  assert.match(source, /impactSignatures\.push\(\{ kind: profile\.kind/);
+  assert.match(source, /for \(const signature of impactSignatures\)/);
+  assert.match(source, /signature\.kind === "fire"/);
+  assert.match(source, /signature\.kind === "electric"/);
+  assert.match(source, /signature\.kind === "plasma"/);
+});
